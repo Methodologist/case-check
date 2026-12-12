@@ -39,3 +39,17 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# amplify gen 3 (local state, secrets and build output)
+/.amplify/
+amplify.local.json
+.secrets/
+
+# private, never published
+private-terms.json
+CLAUDE.local.md
+
+# photos, captured results and model files stay out of git
+/data/
+/captures/
+*.onnx
