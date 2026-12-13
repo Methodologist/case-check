@@ -1,4 +1,6 @@
-const REPO = "https://github.com/Methodologist/case-check";
+import Link from "next/link";
+
+const REPO ="https://github.com/Methodologist/case-check";
 const FIRST_PROJECT = "https://github.com/Methodologist/casting-defect-inspection";
 
 const checks = [
@@ -18,6 +20,21 @@ export default function Home() {
           result with its photo.
         </p>
       </header>
+
+      <div className="flex flex-wrap gap-3">
+        <Link href="/capture" className="rounded-md bg-foreground px-4 py-2 font-medium text-background">
+          Open the camera
+        </Link>
+        <Link href="/results" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
+          See line data
+        </Link>
+        <Link href="/pallets" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
+          Pallet maps
+        </Link>
+        <Link href="/how-it-works" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
+          How it works
+        </Link>
+      </div>
 
       <ol className="flex flex-col gap-4">
         {checks.map(([title, text], i) => (

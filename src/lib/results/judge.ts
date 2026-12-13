@@ -1,0 +1,163 @@
+/**
+ * Pass/fail rules. The camera code measures; these functions decide. Keeping the rules here, as
+ * plain functions with named limits, means they are tested once and give the same answer for a
+ * real photo, the sample data and any replayed result.
+ *
+ * Most limits have two levels: past the `review` level a person should look, past `fail` the case
+ * or layer is rejected.
+ */
+import type {
+  CaseMeasurements,
+  Finding,
+  FindingCode,
+  SlotMeasurement,
+  Sku,
+  Verdict,
+} from "./types";
+import { type LayerPattern, type PalletSize, overhangMm, placedBounds } from "./patterns";
+
+export const LIMITS = {
+  tapeOffsetMm: { review: 4, fail: 6 },
+  tapeAngleDeg: { review: 2, fail: 4 },
+  bulgeMm: { review: 4, fail: 8 },
+  sizeMm: { review: 8, fail: 15 },
+  damageScore: { review: 0.35, fail: 0.6 },
+  slotShiftMm: { review: 15, fail: 30 },
+  slotRotationDeg: { review: 4, fail: 8 },
+  // The case block leaves ~10 mm spare on a 48 x 40 pallet; up to about an inch of overhang is
+  // commonly tolerated, so a little is flagged for a look and only past 25 mm is it rejected.
+  overhangMm: { review: 10, fail: 25 },
+  leanDeg: { review: 1, fail: 2 },
+} as const;
+
+type Limit = { review: number; fail: number };
+
+function level(value: number, limit: Limit): Verdict {
+  if (value > limit.fail) return "fail";
+  if (value > limit.review) return "review";
+  return "pass";
+}
+
+function round(n: number, digits = 0): string {
+  return n.toFixed(digits);
+}
+
+/**
+ * A value that crossed `limit`, shown so it visibly exceeds it: 4.3 mm against a 4 mm limit reads
+ * "4.3", not "4", which would look as if it were within the limit.
+ */
+export function overLimit(value: number, limit: number, digits = 0): string {
+  let d = digits;
+  while (d < 3 && Number(value.toFixed(d)) <= limit) d++;
+  return value.toFixed(d);
+}
+
+/** The overall verdict: any fail fails, otherwise any review needs review. */
+export function combine(findings: readonly Finding[]): Verdict {
+  if (findings.some((f) => f.verdict === "fail")) return "fail";
+  if (findings.some((f) => f.verdict === "review")) return "review";
+  return "pass";
+}
+
+function check(
+  out: Finding[],
+  code: FindingCode,
+  value: number,
+  limit: Limit,
+  describe: (limitValue: number) => string,
+  slot?: number,
+) {
+  const v = level(value, limit);
+  if (v === "pass") return;
+  const limitValue = v === "fail" ? limit.fail : limit.review;
+  out.push({ code, verdict: v, detail: describe(limitValue), ...(slot ? { slot } : {}) });
+}
+
+export function judgeCase(m: CaseMeasurements, sku: Sku): Finding[] {
+  const out: Finding[] = [];
+  const L = LIMITS;
+
+  check(out, "tape_off_center", Math.abs(m.tapeOffsetMm), L.tapeOffsetMm, (lim) =>
+    `Tape ${overLimit(Math.abs(m.tapeOffsetMm), lim)} mm off the seam (limit ${lim} mm)`);
+  check(out, "tape_crooked", Math.abs(m.tapeAngleDeg), L.tapeAngleDeg, (lim) =>
+    `Tape ${overLimit(Math.abs(m.tapeAngleDeg), lim, 1)}° from the seam (limit ${lim}°)`);
+  check(out, "top_bulging", m.bulgeMm, L.bulgeMm, (lim) =>
+    `Top bulges ${overLimit(m.bulgeMm, lim)} mm (limit ${lim} mm)`);
+
+  const sizeError = Math.max(Math.abs(m.lengthMm - sku.lengthMm), Math.abs(m.widthMm - sku.widthMm));
+  check(out, "size_mismatch", sizeError, L.sizeMm, (lim) =>
+    `Measured ${round(m.lengthMm)} × ${round(m.widthMm)} mm, expected ${sku.lengthMm} × ${sku.widthMm} (${overLimit(sizeError, lim)} mm off, limit ±${lim} mm)`);
+
+  check(out, "damage", m.damageScore, L.damageScore, (lim) =>
+    `Damage model score ${overLimit(m.damageScore, lim, 2)} (review above ${L.damageScore.review}, reject above ${L.damageScore.fail})`);
+
+  if (m.labelSide === null) {
+    out.push({ code: "label_missing", verdict: "fail", detail: "No label found" });
+  } else {
+    if (m.labelSide !== sku.labelSide) {
+      out.push({
+        code: "label_wrong_side",
+        verdict: "fail",
+        detail: `Label on the ${m.labelSide}, should be on the ${sku.labelSide}`,
+      });
+    }
+    if (m.barcode === null) {
+      out.push({ code: "barcode_unreadable", verdict: "review", detail: "Label found but the barcode could not be read" });
+    }
+  }
+  return out;
+}
+
+export function judgeLayer(slots: readonly SlotMeasurement[], layer: LayerPattern, pallet: PalletSize): Finding[] {
+  const out: Finding[] = [];
+  for (const s of slots) {
+    const planned = layer.slots[s.slot - 1];
+    if (!planned) throw new Error(`Slot ${s.slot} is not in ${layer.name}`);
+    if (!s.present) {
+      out.push({ code: "case_missing", verdict: "fail", detail: `Slot ${s.slot} is empty`, slot: s.slot });
+      continue;
+    }
+    const shift = Math.hypot(s.dxMm, s.dyMm);
+    check(out, "case_shifted", shift, LIMITS.slotShiftMm, (lim) =>
+      `Slot ${s.slot}: case ${overLimit(shift, lim)} mm from its planned spot (limit ${lim} mm)`, s.slot);
+    check(out, "case_rotated", Math.abs(s.rotationDeg), LIMITS.slotRotationDeg, (lim) =>
+      `Slot ${s.slot}: case turned ${overLimit(Math.abs(s.rotationDeg), lim, 1)}° (limit ${lim}°)`, s.slot);
+    const over = overhangMm(placedBounds(planned, s.dxMm, s.dyMm, s.rotationDeg), pallet);
+    check(out, "overhang", over, LIMITS.overhangMm, (lim) =>
+      `Slot ${s.slot}: ${overLimit(over, lim)} mm past the pallet edge (limit ${lim} mm)`, s.slot);
+  }
+  return out;
+}
+
+export function judgePallet(leanDeg: number, outerCases: number, labelsFacingOut: number): Finding[] {
+  const out: Finding[] = [];
+  check(out, "pallet_lean", Math.abs(leanDeg), LIMITS.leanDeg, (lim) =>
+    `Stack leans ${overLimit(Math.abs(leanDeg), lim, 1)}° (limit ${lim}°)`);
+  const inward = outerCases - labelsFacingOut;
+  if (inward > 0) {
+    out.push({
+      code: "label_not_facing_out",
+      verdict: "fail",
+      detail: `${inward} outer ${inward === 1 ? "case has its" : "cases have their"} label facing in`,
+    });
+  }
+  return out;
+}
+
+/** Plain-language names for each finding, used on the dashboard. */
+export const FINDING_LABELS: Record<FindingCode, string> = {
+  tape_off_center: "Tape off the seam",
+  tape_crooked: "Tape crooked",
+  top_bulging: "Top bulging",
+  size_mismatch: "Wrong size",
+  label_missing: "Label missing",
+  barcode_unreadable: "Barcode unreadable",
+  label_wrong_side: "Label on wrong side",
+  damage: "Looks damaged",
+  case_missing: "Case missing",
+  case_shifted: "Case shifted",
+  case_rotated: "Case turned",
+  overhang: "Overhang",
+  label_not_facing_out: "Label facing in",
+  pallet_lean: "Pallet leaning",
+};

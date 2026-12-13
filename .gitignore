@@ -53,3 +53,17 @@ CLAUDE.local.md
 /data/
 /captures/
 *.onnx
+*.pt
+runs/
+
+# python training environment and caches
+/.venv*/
+__pycache__/
+
+# dataset sample photos for the How it works page (licensed CC BY-NC-SA; not committed for now)
+/public/training-examples/
+
+# copied in by scripts/copy-model-assets.mjs (ONNX Runtime engine and the trained model)
+/public/ort/
+/public/models/
+/public/opencv/

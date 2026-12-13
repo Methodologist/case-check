@@ -12,6 +12,13 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Python training environment (ships its own JavaScript) and local datasets.
+    ".venv*/**",
+    "data/**",
+    // Third-party files copied in by scripts/copy-model-assets.mjs (not in git).
+    "public/opencv/**",
+    "public/ort/**",
+    "public/models/**",
   ]),
 ]);
 

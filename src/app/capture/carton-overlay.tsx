@@ -1,0 +1,212 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { INPUT_SIZE } from "@/lib/vision/carton-seg";
+import type { Verdict } from "@/lib/results/types";
+import type { PhotoCheck } from "./capture-client";
+
+/** Distinct, bright colours that read on top of brown cardboard. */
+const COLOURS: [number, number, number][] = [
+  [34, 197, 94],
+  [59, 130, 246],
+  [236, 72, 153],
+  [250, 204, 21],
+  [168, 85, 247],
+  [6, 182, 212],
+  [249, 115, 22],
+  [244, 63, 94],
+];
+const MAX_WIDTH = 1280;
+/** Orientation highlights: green in place, amber to look at, red rejected. */
+const VERDICT_RGB: Record<Verdict, [number, number, number]> = {
+  pass: [34, 197, 94],
+  review: [245, 158, 11],
+  fail: [239, 68, 68],
+};
+const UNCHECKED: [number, number, number] = [161, 161, 170];
+
+/**
+ * The photo with each case the model found shaded, boxed and numbered (1 = most confident), the
+ * markers OpenCV found, and, when a case was measured, its measured rectangle and size.
+ */
+export function CartonOverlay({ url, check, label }: { url: string; check: PhotoCheck; label: string }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const { result, markers, measurement, orientation } = check;
+
+  useEffect(() => {
+    const img = new Image();
+    let cancelled = false;
+    img.onload = () => {
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext("2d");
+      if (cancelled || !canvas || !ctx) return;
+      // Canvas pixels per photo pixel: big photos are drawn smaller, small ones larger, so labels
+      // keep the same size relative to the photo.
+      const d = MAX_WIDTH / result.width;
+      canvas.width = Math.round(result.width * d);
+      canvas.height = Math.round(result.height * d);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      // All masks on one small image at the model's mask resolution, then stretched over the photo.
+      const { width: mw, height: mh } = result.maskSize;
+      const masks = new ImageData(mw, mh);
+      // With an orientation check, each case is shaded by its verdict; otherwise by its number.
+      const markOf = new Map(orientation?.marks.map((m) => [m.index, m]));
+      const colourOf = (i: number) =>
+        orientation ? (markOf.has(i) ? VERDICT_RGB[markOf.get(i)!.verdict] : UNCHECKED) : COLOURS[i % COLOURS.length];
+      result.cartons.forEach((c, i) => {
+        const [r, g, b] = colourOf(i);
+        c.mask.forEach((on, p) => {
+          if (on) masks.data.set([r, g, b, 110], p * 4);
+        });
+      });
+      const small = new OffscreenCanvas(mw, mh);
+      small.getContext("2d")?.putImageData(masks, 0, 0);
+      // The mask grid covers the 640x640 letterboxed input; map that square back onto the photo.
+      const { scale, padX, padY } = result.letterbox;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(small, (-padX / scale) * d, (-padY / scale) * d, (INPUT_SIZE / scale) * d, (INPUT_SIZE / scale) * d);
+
+      const line = Math.max(2, Math.round(canvas.width / 400));
+      const fontPx = line * 10;
+      ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
+      ctx.textBaseline = "top";
+      const tag = (text: string, x: number, y: number, bg: string, fg: string) => {
+        const pad = line * 2;
+        const w = ctx.measureText(text).width + pad * 2;
+        const h = fontPx + pad * 2;
+        const top = Math.max(0, Math.min(canvas.height - h, y));
+        const left = Math.max(0, Math.min(canvas.width - w, x));
+        ctx.fillStyle = bg;
+        ctx.fillRect(left, top, w, h);
+        ctx.fillStyle = fg;
+        ctx.fillText(text, left + pad, top + pad);
+      };
+
+      const poly = (pts: readonly { x: number; y: number }[]) => {
+        ctx.beginPath();
+        pts.forEach((p, i) => (i ? ctx.lineTo(p.x * d, p.y * d) : ctx.moveTo(p.x * d, p.y * d)));
+        ctx.closePath();
+      };
+
+      // Planned slots (layer checks): dashed white where each case should be; empty ones in red.
+      for (const s of orientation?.planned ?? []) {
+        poly(s.corners);
+        if (!s.present) {
+          ctx.fillStyle = "rgb(239 68 68 / 0.35)";
+          ctx.fill();
+        }
+        ctx.setLineDash([line * 3, line * 3]);
+        ctx.strokeStyle = s.present ? "#fff" : "rgb(239 68 68)";
+        ctx.lineWidth = line;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (!s.present) {
+          const cx = s.corners.reduce((a, p) => a + p.x, 0) / 4, cy = s.corners.reduce((a, p) => a + p.y, 0) / 4;
+          tag(`Slot ${s.slot} empty`, cx * d - fontPx * 3, cy * d - fontPx / 2, "rgb(239 68 68)", "#fff");
+        }
+      }
+
+      // Each checked case: its rectangle in its verdict colour and a line along its long side, so
+      // a turned case shows at a glance.
+      for (const m of orientation?.marks ?? []) {
+        const [r, g, b] = VERDICT_RGB[m.verdict];
+        for (const [colour, width] of [["#000", line * 3], [`rgb(${r} ${g} ${b})`, line * 1.5]] as const) {
+          ctx.strokeStyle = colour;
+          ctx.lineWidth = width;
+          poly(m.corners);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(m.axis[0].x * d, m.axis[0].y * d);
+          ctx.lineTo(m.axis[1].x * d, m.axis[1].y * d);
+          ctx.stroke();
+        }
+        const w = ctx.measureText(m.text).width;
+        tag(m.text, m.center.x * d - w / 2, m.center.y * d + line * 2, `rgb(${r} ${g} ${b})`, m.verdict === "fail" ? "#fff" : "#000");
+      }
+
+      // Creases between front and side faces: a dashed white line down the case.
+      for (const m of orientation?.marks ?? []) {
+        if (!m.crease) continue;
+        ctx.setLineDash([line * 2, line * 2]);
+        for (const [colour, width] of [["#000", line * 2], ["#fff", line]] as const) {
+          ctx.strokeStyle = colour;
+          ctx.lineWidth = width;
+          ctx.beginPath();
+          ctx.moveTo(m.crease[0].x * d, m.crease[0].y * d);
+          ctx.lineTo(m.crease[1].x * d, m.crease[1].y * d);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+
+      // Gaps between neighbouring fronts that are out of line: a bar across the gap.
+      for (const g of orientation?.gaps ?? []) {
+        const [r, gr, b] = VERDICT_RGB[g.verdict];
+        const x0 = Math.min(g.x0, g.x1) * d, x1 = Math.max(g.x0, g.x1, g.x0 + 1) * d;
+        const y0 = g.y0 * d, y1 = g.y1 * d;
+        ctx.fillStyle = `rgb(${r} ${gr} ${b} / 0.55)`;
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = line;
+        ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+        const w = ctx.measureText(g.text).width;
+        tag(g.text, (x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - fontPx / 2, `rgb(${r} ${gr} ${b})`, g.verdict === "fail" ? "#fff" : "#000");
+      }
+
+      result.cartons.forEach((c, i) => {
+        if (orientation) return; // the rectangles above replace the plain boxes
+        const [r, g, b] = COLOURS[i % COLOURS.length];
+        const [x1, y1, x2, y2] = c.box.map((v) => v * d);
+        ctx.strokeStyle = `rgb(${r} ${g} ${b})`;
+        ctx.lineWidth = line;
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        tag(`${i + 1}  ${Math.round(c.score * 100)}%`, x1, y1 - fontPx - line * 4, `rgb(${r} ${g} ${b})`, "#000");
+      });
+
+      // Markers: white outline over black, so it shows on any background.
+      for (const m of markers) {
+        for (const [colour, width] of [["#000", line * 2.5], ["#fff", line]] as const) {
+          ctx.strokeStyle = colour;
+          ctx.lineWidth = width;
+          ctx.beginPath();
+          m.corners.forEach((p, i) => (i ? ctx.lineTo(p.x * d, p.y * d) : ctx.moveTo(p.x * d, p.y * d)));
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+
+      if (measurement) {
+        const pts = measurement.rect.corners.map((p) => ({ x: p.x * d, y: p.y * d }));
+        for (const [colour, width] of [["#000", line * 3], ["#fff", line * 1.5]] as const) {
+          ctx.strokeStyle = colour;
+          ctx.lineWidth = width;
+          ctx.setLineDash(colour === "#fff" ? [line * 4, line * 3] : []);
+          ctx.beginPath();
+          pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+          ctx.closePath();
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        const c = measurement.rect.center;
+        tag(`${Math.round(measurement.lengthMm)} × ${Math.round(measurement.widthMm)} mm`, c.x * d - fontPx * 3, c.y * d, "#fff", "#000");
+      }
+    };
+    img.src = url;
+    return () => {
+      cancelled = true;
+    };
+  }, [url, result, markers, measurement, orientation]);
+
+  const n = result.cartons.length;
+  const size = measurement ? `, measured ${Math.round(measurement.lengthMm)} by ${Math.round(measurement.widthMm)} mm` : "";
+  const placed = orientation ? `. ${orientation.summary}` : "";
+  return (
+    <canvas
+      ref={canvasRef}
+      role="img"
+      aria-label={`${label}: ${n === 0 ? "no cases found" : `${n} case${n === 1 ? "" : "s"} outlined`}${size}${placed}`}
+      className="h-auto w-full rounded-md bg-zinc-100 dark:bg-zinc-900"
+    />
+  );
+}

@@ -3,11 +3,27 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  /* Status colours: always shown with an icon and a word, never colour alone. */
+  --good: #0aac23;
+  --warning: #fbb315;
+  --critical: #dc3c3d;
+  /* One series colour for single-series charts. */
+  --series-1: #257de0;
+  --grid: #e7e7e7;
+  --cardboard: #e4cfa8;
+  --pallet: #c9b48f;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-good: var(--good);
+  --color-warning: var(--warning);
+  --color-critical: var(--critical);
+  --color-series-1: var(--series-1);
+  --color-grid: var(--grid);
+  --color-cardboard: var(--cardboard);
+  --color-pallet: var(--pallet);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
@@ -16,11 +32,15 @@
   :root {
     --background: #0a0a0a;
     --foreground: #ededed;
+    --series-1: #338ced;
+    --grid: #303030;
+    --cardboard: #6b5a3c;
+    --pallet: #4a3f2e;
   }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
 }

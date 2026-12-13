@@ -1,0 +1,16 @@
+# Training environment for the carton segmentation model (GPU: CUDA 12.4 build of PyTorch).
+# Install with the constraints file so pip never swaps in a CPU-only PyTorch:
+#
+#   python -m venv .venv-train
+#   .venv-train\Scripts\python -m pip install -c training/constraints.txt ^
+#       --index-url https://download.pytorch.org/whl/cu124 --extra-index-url https://pypi.org/simple ^
+#       -r training/requirements.txt
+#
+# PyTorch 2.5.1 is the newest line whose CUDA build still supports older GPUs such as the GTX 10 series.
+torch
+torchvision
+ultralytics>=8.4,<9
+pycocotools
+onnx
+onnxslim
+onnxruntime

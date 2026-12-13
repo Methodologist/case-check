@@ -1,6 +1,6 @@
 // Blocks a push that would publish something private.
 //
-// Checks every file git tracks or is about to commit for personal email addresses, AWS account
+// Checks every file git tracks, is about to commit, or could commit (untracked and not ignored) for personal email addresses, AWS account
 // IDs and ARNs, plus any term listed in private-terms.json. That file is git-ignored, so the
 // private terms themselves are never published. Without it (for example in CI) only the generic
 // checks run.
@@ -34,7 +34,14 @@ const checks = [
 ];
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).split("\n").filter(Boolean);
-const files = [...new Set([...git("ls-files"), ...git("diff", "--cached", "--name-only", "--diff-filter=ACMR")])];
+const files = [
+  ...new Set([
+    ...git("ls-files"),
+    ...git("diff", "--cached", "--name-only", "--diff-filter=ACMR"),
+    // New files not yet added: scanning them now catches a problem before `git add -A` does.
+    ...git("ls-files", "--others", "--exclude-standard"),
+  ]),
+];
 
 const problems = [];
 for (const file of files) {
