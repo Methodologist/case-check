@@ -50,6 +50,43 @@ describe("splitFaces", () => {
     expect(f.front[1]).toBe(f.crease);
   });
 
+  /** A white label (shade 240) on the front, covering most of the case's height. */
+  const withLabel = (g: Float32Array, x0: number, x1: number, y0 = 28, y1 = 92) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) g[y * W + x] = 240;
+    return g;
+  };
+
+  it("doesn't take a tall label's edges for a crease", () => {
+    for (const [x0, x1] of [[60, 95], [52, 80], [100, 130]]) {
+      const f = splitFaces(withLabel(caseImage(false), x0, x1), W, H, maskFor(40, 140))!;
+      expect(f.crease, `label ${x0}-${x1}`).toBeNull();
+      expect(f.left).toBeCloseTo(40, -0.5);
+      expect(f.right).toBeCloseTo(140, -0.5);
+    }
+  });
+
+  it("still finds the crease of a case with a label on its front", () => {
+    const f = splitFaces(withLabel(caseImage(true), 60, 95), W, H, maskFor(40, 170))!;
+    expect(f.crease).toBeCloseTo(140, -0.5);
+    expect(f.side).toBe("right");
+  });
+
+  it("still finds a narrow side face next to a label", () => {
+    const g = new Float32Array(W * H).fill(250);
+    for (let y = 20; y < 100; y++) for (let x = 40; x < 148; x++) g[y * W + x] = x < 140 ? 170 : 110;
+    const f = splitFaces(withLabel(g, 100, 130), W, H, maskFor(40, 148))!;
+    expect(f.crease).toBeCloseTo(140, -0.5);
+    expect(f.side).toBe("right");
+  });
+
+  it("doesn't take the seam to the next case for a narrow side face", () => {
+    // Front (170) up to a dark seam (100) at x=136-137, then the next case's front (175).
+    const g = new Float32Array(W * H).fill(250);
+    for (let y = 20; y < 100; y++) for (let x = 40; x < 160; x++) g[y * W + x] = x < 136 ? 170 : x < 138 ? 100 : 175;
+    const f = splitFaces(g, W, H, maskFor(40, 140))!;
+    expect(f.crease).toBeNull();
+  });
+
   it("keeps only the front's columns for its own edge angle", () => {
     const m = maskFor(40, 170);
     const f = splitFaces(caseImage(true), W, H, m)!;

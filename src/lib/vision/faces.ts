@@ -17,7 +17,8 @@
  * The model outlines whole cases (front and side together). The faces are found from the picture:
  * the case's outer vertical edges and, if two faces show, the crease between them, which runs the
  * full height of the case and has different shading on each side (the faces catch the light
- * differently). Print and labels make short vertical edges, not full-height ones.
+ * differently). Print makes short vertical edges, not full-height ones. A tall label can make
+ * full-height edges, but it is a band: the case's own shade comes back past its far edge.
  */
 import type { Verdict } from "../results/types";
 import type { Box, Letterbox } from "./carton-seg";
@@ -79,36 +80,81 @@ export function splitFaces(gray: Float32Array, width: number, height: number, m:
   const left = xa + L + 0.5, right = xa + R + 0.5;
   if (right - left < 10) return null;
 
-  // Crease: the strongest line inside, if it is full-height and the shading changes across it. It
-  // may be close to an outer edge (a slightly turned case shows a narrow side), so it must also be
-  // a line of its own: the edge strength dips well below it on both sides, between it and the edges.
+  // Crease: a line inside that is full-height and has different shading on each side. It may be
+  // close to an outer edge (a slightly turned case shows a narrow side), so it must also be a line
+  // of its own: the edge strength dips well below it on both sides, between it and the edges.
+  // A label (or any printed panel) passes those tests too, at each of its edges: what tells it
+  // apart is that it is a band. Past its far edge the shading returns to what it was on the near
+  // side, while a real side face keeps its own shade out to the case's edge. So each candidate
+  // line, strongest first, is checked for being one edge of a band, and the strongest line that
+  // passes every test is the crease.
   const margin = Math.max(3, Math.round((R - L) * 0.04));
   const inner0 = L + margin, inner1 = R - margin;
   let crease: number | null = null;
   if (inner1 > inner0) {
-    const K = argmax(inner0, inner1);
     const dip = (from: number, to: number) => {
       let low = Infinity;
       for (let i = from; i <= to; i++) low = Math.min(low, profile[i]);
       return low;
     };
-    const separate = dip(L, K) < 0.5 * profile[K] && dip(K, R) < 0.5 * profile[K];
     const sorted = Array.from(profile.subarray(inner0, inner1 + 1)).sort((a, b) => a - b);
     const median = sorted[sorted.length >> 1] || 1e-9;
-    let covered = 0;
-    for (let r = 0; r < rows; r++) {
-      const here = Math.max(v[r * cols + K], K > 0 ? v[r * cols + K - 1] : 0, K < cols - 1 ? v[r * cols + K + 1] : 0);
-      if (here >= 0.4 * profile[K]) covered++;
-    }
-    const shade = (from: number, to: number) => {
+    // Mean grey of a strip of columns, kept inside the case's own outer edges: a strip reaching past
+    // them would pick up the seam or the next case and see a shade change that isn't there.
+    // An outer edge is a few columns wide (a seam, a shadow, a blurred step): step in past it.
+    let lo = L + 1, hi = R - 1;
+    while (lo < R && profile[lo] >= 0.25 * profile[L]) lo++;
+    while (hi > L && profile[hi] >= 0.25 * profile[R]) hi--;
+    const inLo = xa + lo, inHi = xa + hi;
+    const shade = (from: number, to: number): number | null => {
+      const a = Math.max(inLo, from), b = Math.min(inHi, to);
+      if (b - a < 1) return null;
       let s = 0, n = 0;
-      for (let y = ya; y <= yb; y++) for (let x = Math.max(xa, from); x <= Math.min(xb, to); x++) { s += gray[y * width + x]; n++; }
-      return n ? s / n : 0;
+      for (let y = ya; y <= yb; y++) for (let x = a; x <= b; x++) { s += gray[y * width + x]; n++; }
+      return s / n;
     };
-    const k = xa + K;
     const strip = Math.max(3, Math.round((R - L) * 0.06));
-    const diff = Math.abs(shade(k - 1 - strip, k - 2) - shade(k + 2, k + 1 + strip));
-    if (separate && profile[K] >= CREASE_CONTRAST * median && covered / rows >= CREASE_COVERAGE && diff >= CREASE_SHADE) crease = k + 0.5;
+    const isPeak = (i: number) =>
+      profile[i] > 0 && profile[i] >= profile[Math.max(0, i - 1)] && profile[i] >= profile[Math.min(cols - 1, i + 1)];
+    /** Whether line K is one edge of a band (a label): another line beyond which the shade returns. */
+    const bandEdge = (K: number) => {
+      const k = xa + K;
+      const leftShade = shade(k - 1 - strip, k - 2);
+      const rightShade = shade(k + 2, k + 1 + strip);
+      if (leftShade === null || rightShade === null) return false;
+      for (const dir of [-1, 1] as const) {
+        const near = dir < 0 ? leftShade : rightShade;
+        const opposite = dir < 0 ? rightShade : leftShade;
+        // The band's far edge: the next strong line that way, short of the case's outer edge.
+        for (let j = K + dir * 3; dir < 0 ? j >= inner0 : j <= inner1; j += dir) {
+          if (!isPeak(j) || profile[j] < 0.4 * profile[K]) continue;
+          const J = xa + j;
+          const beyond = dir < 0 ? shade(J - 1 - strip, J - 2) : shade(J + 2, J + 1 + strip);
+          if (beyond !== null && Math.abs(beyond - opposite) < 0.5 * Math.abs(near - opposite)) return true;
+          break;
+        }
+      }
+      return false;
+    };
+    const passes = (K: number) => {
+      if (!(dip(L, K) < 0.5 * profile[K] && dip(K, R) < 0.5 * profile[K])) return false;
+      if (profile[K] < CREASE_CONTRAST * median) return false;
+      let covered = 0;
+      for (let r = 0; r < rows; r++) {
+        const here = Math.max(v[r * cols + K], K > 0 ? v[r * cols + K - 1] : 0, K < cols - 1 ? v[r * cols + K + 1] : 0);
+        if (here >= 0.4 * profile[K]) covered++;
+      }
+      if (covered / rows < CREASE_COVERAGE) return false;
+      const k = xa + K;
+      const a = shade(k - 1 - strip, k - 2), b = shade(k + 2, k + 1 + strip);
+      if (a === null || b === null || Math.abs(a - b) < CREASE_SHADE) return false;
+      return !bandEdge(K);
+    };
+    const candidates: number[] = [];
+    for (let i = inner0; i <= inner1; i++) if (isPeak(i)) candidates.push(i);
+    candidates.sort((a, b) => profile[b] - profile[a]);
+    const K = candidates.slice(0, 8).find(passes);
+    if (K !== undefined) crease = xa + K + 0.5;
   }
   if (crease === null) return { left, right, crease: null, side: null, front: [left, right] };
   const side = crease - left < right - crease ? "left" : "right";
