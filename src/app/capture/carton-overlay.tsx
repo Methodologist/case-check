@@ -29,8 +29,23 @@ const UNCHECKED: [number, number, number] = [161, 161, 170];
  * The photo with each case the model found shaded, boxed and numbered (1 = most confident), the
  * markers OpenCV found, and, when a case was measured, its measured rectangle and size.
  */
-export function CartonOverlay({ url, check, label }: { url: string; check: PhotoCheck; label: string }) {
+export function CartonOverlay({
+  url,
+  check,
+  label,
+  onDrawn,
+}: {
+  url: string;
+  check: PhotoCheck;
+  label: string;
+  /** Called with the canvas once it is drawn (the camera page saves it with the photo). */
+  onDrawn?: (canvas: HTMLCanvasElement) => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const onDrawnRef = useRef(onDrawn);
+  useEffect(() => {
+    onDrawnRef.current = onDrawn;
+  });
   const { result, markers, measurement, orientation } = check;
 
   useEffect(() => {
@@ -191,6 +206,7 @@ export function CartonOverlay({ url, check, label }: { url: string; check: Photo
         const c = measurement.rect.center;
         tag(`${Math.round(measurement.lengthMm)} × ${Math.round(measurement.widthMm)} mm`, c.x * d - fontPx * 3, c.y * d, "#fff", "#000");
       }
+      onDrawnRef.current?.(canvas);
     };
     img.src = url;
     return () => {

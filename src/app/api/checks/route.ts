@@ -1,0 +1,88 @@
+/**
+ * POST /api/checks: save one checked photo. Signed-in only. The body is multipart form data:
+ *   record  the check as JSON (see savedCheckInput)
+ *   photo   the photo as taken, a JPEG shrunk on the phone
+ *   found   optional: the photo with what the checks found drawn on it, a JPEG
+ * The pictures go to the private photo bucket, then the row goes in as the signed-in user, so the
+ * table's row-level security makes them its owner.
+ */
+import { deletePhotos, photosConfigured, putPhoto } from "@/lib/backend/photos";
+import { getSignedIn } from "@/lib/backend/server";
+import { MAX_PHOTO_BYTES, photoKeys, savedCheckInput } from "@/lib/checks/saved";
+
+const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+
+async function jpeg(value: FormDataEntryValue | null): Promise<Uint8Array | null | "bad"> {
+  if (value === null) return null;
+  if (typeof value === "string" || value.size === 0 || value.size > MAX_PHOTO_BYTES) return "bad";
+  const bytes = new Uint8Array(await value.arrayBuffer());
+  // JPEG files start FF D8 FF; refuse anything else whatever its declared type.
+  return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? bytes : "bad";
+}
+
+export async function POST(request: Request) {
+  const user = await getSignedIn();
+  if (!user) return json(401, { error: "Sign in to save checks." });
+  if (!photosConfigured()) return json(503, { error: "Photo storage isn't set up on this server." });
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return json(400, { error: "Expected form data." });
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(String(form.get("record") ?? ""));
+  } catch {
+    return json(400, { error: "The check record isn't valid JSON." });
+  }
+  const parsed = savedCheckInput.safeParse(raw);
+  if (!parsed.success) return json(400, { error: "The check record isn't valid.", issues: parsed.error.issues.slice(0, 5) });
+  const photo = await jpeg(form.get("photo"));
+  const found = await jpeg(form.get("found"));
+  if (photo === null || photo === "bad" || found === "bad") {
+    return json(400, { error: `Photos must be JPEG files under ${MAX_PHOTO_BYTES / 1e6} MB.` });
+  }
+
+  const c = parsed.data;
+  const keys = photoKeys(crypto.randomUUID());
+  const stored: string[] = [];
+  try {
+    await putPhoto(keys.photo, photo);
+    stored.push(keys.photo);
+    if (found) {
+      await putPhoto(keys.found, found);
+      stored.push(keys.found);
+    }
+  } catch (e) {
+    await deletePhotos(stored).catch(() => undefined);
+    console.error("save check: photo upload failed", e);
+    return json(502, { error: "The photo couldn't be stored. Try again." });
+  }
+
+  const { data, error } = await user.db
+    .from("checks")
+    .insert({
+      captured_at: c.capturedAt,
+      kind: c.kind,
+      layer: c.layer,
+      verdict: c.verdict,
+      summary: c.summary,
+      cases_found: c.casesFound,
+      findings: c.findings,
+      details: c.details,
+      photo_key: keys.photo,
+      overlay_key: found ? keys.found : null,
+      photo_width: c.photoWidth,
+      photo_height: c.photoHeight,
+    })
+    .select("id")
+    .single();
+  if (error || !data) {
+    await deletePhotos(stored).catch(() => undefined);
+    console.error("save check: insert failed", error);
+    return json(502, { error: "The check couldn't be saved. Try again." });
+  }
+  return json(201, { id: (data as { id: string }).id });
+}

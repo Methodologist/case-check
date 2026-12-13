@@ -1,0 +1,20 @@
+{
+  "name": "case-check",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "npm ci",
+    "build": "npx @aws-amplifygen3/adapter-nextjs",
+    "output_directory": ".amplify"
+  },
+  "backend": {
+    "auth": {
+      // Shown in the sign-in emails.
+      "appName": "Case check",
+      // One user, created from the CLI: nobody can sign up from the site.
+      "emailAndPassword": { "enabled": true, "disableSignUp": true, "minPasswordLength": 12 }
+    }
+  }
+}

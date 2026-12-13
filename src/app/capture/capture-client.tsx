@@ -15,7 +15,9 @@ import { analyzeLayer, caseRect, MIN_RELATIVE_CASES, relativeAngles } from "@/li
 import { caseAt, centroid, inputPixelPx, measureCase, MIN_FILL, touchesEdge, type CaseMeasurement, type RotatedRect } from "@/lib/vision/measure";
 import { AimChecklist, AimOverlay } from "./aim-overlay";
 import { CartonOverlay } from "./carton-overlay";
+import { canvasJpeg, shrinkJpeg, toSavedInput } from "./save";
 import { useAimAssist } from "./use-aim-assist";
+import { SAVED_PHOTO_SIDE } from "@/lib/checks/saved";
 
 const MODES: { kind: CheckKind; label: string; hint: string }[] = [
   { kind: "case", label: "One case", hint: "Top of the case, straight down, with marker 0 lying flat on it." },
@@ -98,7 +100,17 @@ interface Shot {
   takenAt: string;
   auto: boolean;
   check: CheckState;
+  /** Layer number, for layer photos. */
+  layer: number | null;
+  /** The photo file, kept so it can be saved. */
+  blob: Blob;
+  save: SaveState;
 }
+
+type SaveState = { status: "idle" } | { status: "saving" } | { status: "saved"; id: string } | { status: "error"; message: string };
+
+/** Whether this browser can save checks: the server has a backend and photo storage, and we're signed in. */
+type SessionState = { backend: boolean; signedIn: boolean } | null;
 
 type ModelState = "loading" | "ready" | "missing" | "error";
 
@@ -360,6 +372,15 @@ export function CaptureClient() {
   const nextId = useRef(1);
   const urlsRef = useRef<string[]>([]);
   const autoRef = useRef<AutoCaptureState>({ readySince: null, lastShotAt: -Infinity });
+  /** Each shot's "What it found" canvas, saved alongside the photo. */
+  const overlaysRef = useRef(new Map<number, HTMLCanvasElement>());
+  const [session, setSession] = useState<SessionState>(null);
+
+  useEffect(() => {
+    fetch("/api/session")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s: SessionState) => setSession(s), () => setSession(null));
+  }, []);
 
   const { reading, error: liveError } = useAimAssist(videoRef, camera.status === "on");
   const aim = useMemo(() => (reading ? assessAim(reading, kind) : null), [reading, kind]);
@@ -419,7 +440,22 @@ export function CaptureClient() {
     const shotLayer = layerNo;
     const url = URL.createObjectURL(blob);
     urlsRef.current.push(url);
-    setShots((s) => [{ id, kind: shotKind, url, width, height, takenAt: new Date().toISOString(), auto, check: { status: "checking" } }, ...s]);
+    setShots((s) => [
+      {
+        id,
+        kind: shotKind,
+        layer: shotKind === "layer" ? shotLayer : null,
+        url,
+        width,
+        height,
+        takenAt: new Date().toISOString(),
+        auto,
+        check: { status: "checking" },
+        blob,
+        save: { status: "idle" },
+      },
+      ...s,
+    ]);
     try {
       // from-image: turn phone photos upright using their EXIF orientation, as the <img> does.
       // One copy for the model, one for OpenCV: each worker takes (and closes) its own.
@@ -481,11 +517,34 @@ export function CaptureClient() {
   }
 
   function removeShot(id: number) {
+    overlaysRef.current.delete(id);
     setShots((s) => {
       const shot = s.find((x) => x.id === id);
       if (shot) URL.revokeObjectURL(shot.url);
       return s.filter((x) => x.id !== id);
     });
+  }
+
+  async function saveShot(shot: Shot) {
+    if (shot.check.status !== "done") return;
+    const setSave = (save: SaveState) => setShots((s) => s.map((x) => (x.id === shot.id ? { ...x, save } : x)));
+    setSave({ status: "saving" });
+    try {
+      const photo = await shrinkJpeg(shot.blob, SAVED_PHOTO_SIDE);
+      const overlay = overlaysRef.current.get(shot.id);
+      const found = overlay ? await canvasJpeg(overlay) : null;
+      const form = new FormData();
+      form.set("record", JSON.stringify(toSavedInput(shot, shot.check.check, photo)));
+      form.set("photo", photo.blob, "photo.jpg");
+      if (found) form.set("found", found, "found.jpg");
+      const res = await fetch("/api/checks", { method: "POST", body: form });
+      const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+      if (res.status === 401) setSession((s) => (s ? { ...s, signedIn: false } : s));
+      if (!res.ok || !body.id) throw new Error(body.error ?? `The server answered ${res.status}.`);
+      setSave({ status: "saved", id: body.id });
+    } catch (e) {
+      setSave({ status: "error", message: e instanceof Error ? e.message : "The check couldn't be saved." });
+    }
   }
 
   const mode = MODES.find((m) => m.kind === kind)!;
@@ -618,20 +677,27 @@ export function CaptureClient() {
           <ul className="flex flex-col gap-6">
             {shots.map((s) => (
               <li key={s.id} className="flex flex-col gap-2 text-sm">
-                <ShotView shot={s} label={`${MODES.find((m) => m.kind === s.kind)!.label} photo ${s.id}`} />
+                <ShotView
+                  shot={s}
+                  label={`${MODES.find((m) => m.kind === s.kind)!.label} photo ${s.id}`}
+                  onDrawn={(c) => overlaysRef.current.set(s.id, c)}
+                />
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <ShotSummary shot={s} />
-                  <button type="button" onClick={() => removeShot(s.id)} className="text-zinc-500 underline">
-                    Remove
-                  </button>
+                  <div className="flex items-center gap-4">
+                    <SaveControl shot={s} session={session} onSave={() => void saveShot(s)} />
+                    <button type="button" onClick={() => removeShot(s.id)} className="text-zinc-500 underline">
+                      Remove
+                    </button>
+                  </div>
                 </div>
               </li>
             ))}
           </ul>
         )}
         <p className="text-sm text-zinc-500">
-          Everything runs here on this device; photos are not uploaded or saved yet. The tape, label and damage checks are not built
-          yet.
+          The checks run here on this device. A photo leaves it only when you press &quot;Save check&quot; (signed in), and then
+          only you can see it, under Saved checks. The tape, label and damage checks are not built yet.
         </p>
       </section>
     </div>
@@ -651,11 +717,11 @@ function ModelStatus({ state }: { state: ModelState }) {
 }
 
 /** The photo as taken, next to what the checks found on it (stacked on narrow screens). */
-function ShotView({ shot, label }: { shot: Shot; label: string }) {
+function ShotView({ shot, label, onDrawn }: { shot: Shot; label: string; onDrawn: (c: HTMLCanvasElement) => void }) {
   const caption = "text-xs font-medium uppercase tracking-wide text-zinc-500";
   const found =
     shot.check.status === "done" ? (
-      <CartonOverlay url={shot.url} check={shot.check.check} label={`${label}, what the checks found`} />
+      <CartonOverlay url={shot.url} check={shot.check.check} label={`${label}, what the checks found`} onDrawn={onDrawn} />
     ) : (
       <div className="flex aspect-[4/3] w-full items-center justify-center rounded-md bg-zinc-100 text-zinc-500 dark:bg-zinc-900">
         {shot.check.status === "checking" ? "Checking…" : "Check failed"}
@@ -722,6 +788,39 @@ function ShotSummary({ shot }: { shot: Shot }) {
       )}
       {orientationNote && <span className="text-amber-700 dark:text-amber-400">{orientationNote}</span>}
     </div>
+  );
+}
+
+/** "Save check" once the check is done; a sign-in link when signed out; nothing without a backend. */
+function SaveControl({ shot, session, onSave }: { shot: Shot; session: SessionState; onSave: () => void }) {
+  if (!session?.backend || shot.check.status !== "done") return null;
+  if (!session.signedIn) {
+    return (
+      <Link href="/login?next=/capture" className="text-zinc-600 underline dark:text-zinc-400">
+        Sign in to save
+      </Link>
+    );
+  }
+  const { save } = shot;
+  if (save.status === "saved") {
+    return (
+      <Link href={`/checks/${save.id}`} className="text-emerald-700 underline dark:text-emerald-400">
+        Saved ✓ View
+      </Link>
+    );
+  }
+  return (
+    <span className="flex items-center gap-2">
+      {save.status === "error" && <span className="text-red-700 dark:text-red-400">{save.message}</span>}
+      <button
+        type="button"
+        onClick={onSave}
+        disabled={save.status === "saving"}
+        className="rounded-md bg-foreground px-3 py-1.5 font-medium text-background hover:opacity-90 disabled:opacity-50"
+      >
+        {save.status === "saving" ? "Saving…" : save.status === "error" ? "Try again" : "Save check"}
+      </button>
+    </span>
   );
 }
 

@@ -67,3 +67,5 @@ __pycache__/
 /public/ort/
 /public/models/
 /public/opencv/
+
+/amplify.local.json

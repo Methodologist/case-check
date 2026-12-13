@@ -1,0 +1,5 @@
+# Read by `aws amplifygen3 deploy` after .gitignore (it has the last word).
+# The trained model stays out of git, but the deployed site needs it: copy-model-assets.mjs puts it
+# in public/models/ before each local build, and the deploy uploads it from there.
+!/public/models/
+!/public/models/*.onnx
