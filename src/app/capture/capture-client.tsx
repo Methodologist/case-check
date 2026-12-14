@@ -8,9 +8,11 @@ import type { CheckKind, Finding, Verdict } from "@/lib/results/types";
 import type { Point } from "@/lib/scale";
 import { assessAim, stepAutoCapture, type AutoCaptureState, type SeenMarker } from "@/lib/vision/aim";
 import { detectCartons, loadCartonModel, ModelMissingError, type CartonResult } from "@/lib/vision/carton-model";
+import type { Box } from "@/lib/vision/carton-seg";
 import { analyzeImage, preloadOpenCv } from "@/lib/vision/cv-client";
 import { DEFAULT_MARKER_MM } from "@/lib/vision/markers";
 import { FACE_GAP, faceAlignment, MIN_FACE_PX } from "@/lib/vision/faces";
+import { applyStackGrid, type IgnoredReason } from "@/lib/vision/stack-grid";
 import { analyzeLayer, caseRect, MIN_RELATIVE_CASES, relativeAngles } from "@/lib/vision/layer";
 import { caseAt, centroid, inputPixelPx, measureCase, MIN_FILL, touchesEdge, type CaseMeasurement, type RotatedRect } from "@/lib/vision/measure";
 import { AimChecklist, AimOverlay } from "./aim-overlay";
@@ -49,6 +51,8 @@ export interface PhotoCheck {
   orientation: Orientation | null;
   /** Why the orientation check didn't run, or only partly ran. */
   orientationNote: string | null;
+  /** Outlines left out because they aren't part of the load (stack photos): drawn grey, never judged. */
+  ignored: { box: Box; reason: IgnoredReason }[];
 }
 
 /** One case highlighted on the photo. */
@@ -143,8 +147,18 @@ function buildCheck(
   cvError: string | null,
   layerNo: number,
 ): PhotoCheck {
+  // Stack photos: fit the load's grid first, so the pallet or floor isn't judged as a case and a
+  // case the model outlined in two pieces is checked as one.
+  const grid = kind === "pallet" ? applyStackGrid(result) : null;
+  if (grid) result = grid.result;
   const { orientation, orientationNote } = checkOrientation(kind, result, markers, cvError, layerNo);
-  const base = { result, markers, sharpness, markerMm, measured: -1, measurement: null, orientation, orientationNote };
+  if (grid && orientation) {
+    const joined = new Set(grid.joined);
+    orientation.marks = orientation.marks.map((m) => (joined.has(m.index) ? { ...m, text: `${m.text} joined` } : m));
+    orientation.summary += gridNote(grid.ignored.map((g) => g.reason), grid.joined.map((i) => i + 1));
+  }
+  const ignored = grid?.ignored ?? [];
+  const base = { result, markers, sharpness, markerMm, measured: -1, measurement: null, orientation, orientationNote, ignored };
   if (kind !== "case") return { ...base, note: null };
   if (cvError) return { ...base, note: `Marker check unavailable (${cvError}), so the size can't be measured.` };
   const marker = markers.find((m) => m.id === 0) ?? markers[0];
@@ -171,6 +185,18 @@ function buildCheck(
       ? `The marker looks tilted (${measurement.skew.toFixed(2)}): the photo wasn't straight down, so the size may be off by several percent.`
       : null;
   return { ...base, measured, measurement, note };
+}
+
+/** What the grid left out or joined, for the summary: "" when it changed nothing. */
+function gridNote(ignored: IgnoredReason[], joined: number[]): string {
+  const below = ignored.filter((r) => r === "below").length;
+  const above = ignored.length - below;
+  const parts = [
+    below ? `${plural(below, "outline")} below the load left out (pallet or floor)` : "",
+    above ? `${plural(above, "outline")} not resting on the load left out` : "",
+    joined.length === 1 ? `case ${joined[0]} joined from two outlines` : joined.length ? `cases ${joined.join(", ")} each joined from two outlines` : "",
+  ].filter(Boolean);
+  return parts.length ? `. ${parts.join("; ")}` : "";
 }
 
 /** Corners and long-side line of a rectangle in the photo. */

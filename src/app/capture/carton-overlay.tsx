@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { INPUT_SIZE } from "@/lib/vision/carton-seg";
 import type { Verdict } from "@/lib/results/types";
+import { IGNORED_TEXT } from "@/lib/vision/stack-grid";
 import type { PhotoCheck } from "./capture-client";
 
 /** Distinct, bright colours that read on top of brown cardboard. */
@@ -46,7 +47,7 @@ export function CartonOverlay({
   useEffect(() => {
     onDrawnRef.current = onDrawn;
   });
-  const { result, markers, measurement, orientation } = check;
+  const { result, markers, measurement, orientation, ignored } = check;
 
   useEffect(() => {
     const img = new Image();
@@ -86,6 +87,7 @@ export function CartonOverlay({
       const fontPx = line * 10;
       ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
       ctx.textBaseline = "top";
+      /** Draws a label; returns where it went. */
       const tag = (text: string, x: number, y: number, bg: string, fg: string) => {
         const pad = line * 2;
         const w = ctx.measureText(text).width + pad * 2;
@@ -96,6 +98,7 @@ export function CartonOverlay({
         ctx.fillRect(left, top, w, h);
         ctx.fillStyle = fg;
         ctx.fillText(text, left + pad, top + pad);
+        return { left, top, right: left + w, bottom: top + h };
       };
 
       const poly = (pts: readonly { x: number; y: number }[]) => {
@@ -179,6 +182,26 @@ export function CartonOverlay({
         tag(`${i + 1}  ${Math.round(c.score * 100)}%`, x1, y1 - fontPx - line * 4, `rgb(${r} ${g} ${b})`, "#000");
       });
 
+      // Outlines left out of the load (stack photos): grey and dashed, with the reason, so it is
+      // plain what was ignored and why.
+      // Neighbouring ignored outlines (a pallet's deck in pieces) share one label, not a pile of them.
+      const labels: { left: number; top: number; right: number; bottom: number }[] = [];
+      for (const g of ignored) {
+        const [x1, y1, x2, y2] = g.box.map((v) => v * d);
+        ctx.setLineDash([line * 3, line * 2]);
+        for (const [colour, width] of [["#000", line * 2.5], ["rgb(161 161 170)", line]] as const) {
+          ctx.strokeStyle = colour;
+          ctx.lineWidth = width;
+          ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        }
+        ctx.setLineDash([]);
+        const text = IGNORED_TEXT[g.reason];
+        const w = ctx.measureText(text).width + line * 4;
+        const at = { left: x1, top: y2 + line * 2, right: x1 + w, bottom: y2 + line * 6 + fontPx };
+        if (labels.some((r) => at.left < r.right && r.left < at.right && at.top < r.bottom && r.top < at.bottom)) continue;
+        labels.push(tag(text, at.left, at.top, "rgb(161 161 170)", "#000"));
+      }
+
       // Markers: white outline over black, so it shows on any background.
       for (const m of markers) {
         for (const [colour, width] of [["#000", line * 2.5], ["#fff", line]] as const) {
@@ -212,16 +235,17 @@ export function CartonOverlay({
     return () => {
       cancelled = true;
     };
-  }, [url, result, markers, measurement, orientation]);
+  }, [url, result, markers, measurement, orientation, ignored]);
 
   const n = result.cartons.length;
   const size = measurement ? `, measured ${Math.round(measurement.lengthMm)} by ${Math.round(measurement.widthMm)} mm` : "";
   const placed = orientation ? `. ${orientation.summary}` : "";
+  const left = ignored.length ? `. ${ignored.length} outline${ignored.length === 1 ? "" : "s"} ignored as not part of the load` : "";
   return (
     <canvas
       ref={canvasRef}
       role="img"
-      aria-label={`${label}: ${n === 0 ? "no cases found" : `${n} case${n === 1 ? "" : "s"} outlined`}${size}${placed}`}
+      aria-label={`${label}: ${n === 0 ? "no cases found" : `${n} case${n === 1 ? "" : "s"} outlined`}${size}${placed}${left}`}
       className="h-auto w-full rounded-md bg-zinc-100 dark:bg-zinc-900"
     />
   );
