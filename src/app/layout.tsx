@@ -27,13 +27,13 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#18181b",
+  themeColor: "#0b0b0d",
+  colorScheme: "dark",
 };
 
 const NAV = [
   { href: "/capture", label: "Camera" },
-  { href: "/results", label: "Line data" },
-  { href: "/pallets", label: "Pallets" },
+  { href: "/results", label: "Dashboard" },
   { href: "/checks", label: "Saved checks" },
   { href: "/how-it-works", label: "How it works" },
 ] as const;
@@ -43,7 +43,7 @@ async function Account() {
   const jar = await cookies();
   if (!backendEnv()) return null;
   const signedIn = jar.getAll().some((c) => c.name.endsWith("amplifygen3.session_token") && c.value);
-  const style = "rounded-md px-3 py-1.5 text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-900";
+  const style = "rounded-full border border-hairline px-3 py-1.5 text-zinc-300 hover:bg-white/5";
   return signedIn ? (
     <form action={signOut}>
       <button type="submit" className={style}>
@@ -61,20 +61,19 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`dark ${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <header className="border-b border-zinc-200 print:hidden dark:border-zinc-800">
-          <nav className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-1 px-4 py-3 text-sm">
-            <Link href="/" className="mr-auto font-semibold tracking-tight">
+        <div aria-hidden className="backdrop" />
+        <header className="sticky top-0 z-20 border-b border-hairline bg-background/70 backdrop-blur-xl print:hidden">
+          <nav className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-1 px-4 py-3 text-sm">
+            <Link href="/" className="mr-auto flex items-center gap-2 font-semibold tracking-tight">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/icons/icon-192.png" alt="" width={24} height={24} className="size-6 rounded-md" />
               Case check
             </Link>
             {NAV.map((n) => (
-              <Link
-                key={n.href}
-                href={n.href}
-                className="rounded-md px-3 py-1.5 text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-900"
-              >
+              <Link key={n.href} href={n.href} className="rounded-full px-3 py-1.5 text-zinc-300 hover:bg-white/5 hover:text-white">
                 {n.label}
               </Link>
             ))}

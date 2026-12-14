@@ -31,15 +31,15 @@ const STEPS: { title: string; text: string; who: "Camera" | "Trained model" | "F
     title: "Set the scale",
     text: "A printed marker of known size in the photo turns pixels into millimetres and fixes the pallet's corners.",
     who: "Fixed rules",
-    status: "Next",
-    note: "Marker step is next on the camera page.",
+    status: "Built",
+    note: "Marker found and measured on the camera page.",
   },
   {
     title: "Find each carton",
     text: "A small trained model outlines every carton it can see. That is all the model does.",
     who: "Trained model",
-    status: "Training",
-    note: "Pipeline tested; waiting on the dataset.",
+    status: "Built",
+    note: "Trained: 0.976 mask mAP50 on the test photos.",
   },
   {
     title: "Measure and judge",
@@ -50,10 +50,10 @@ const STEPS: { title: string; text: string; who: "Camera" | "Trained model" | "F
   },
   {
     title: "Save the result",
-    text: "Photo, reason and time are saved, and the pallet map shows which case went where.",
+    text: "Photo, reason and time are saved to your private records, and the dashboard totals them.",
     who: "Database",
     status: "Built",
-    note: "Pages work on sample data; database next.",
+    note: "Saved checks and the dashboard use real data.",
   },
 ];
 
@@ -365,10 +365,10 @@ export default function HowItWorksPage() {
           </p>
         </div>
         <p className="text-sm text-zinc-500">
-          Status: the training pipeline has been tested end to end on a small sample; the full run is waiting on the
-          dataset download. Until then the result pages use sample data. Dataset: SCD (Yang, Wang et al., Sensors
-          2022), CC BY-NC-SA 4.0, so the trained model is for non-commercial use. Model code: Ultralytics YOLO,
-          AGPL-3.0.
+          Status: trained for 60 epochs (about 4.8 hours on a GTX 1070). On SCD&apos;s 1,000 test photos the outlines
+          score 0.976 mask mAP50 (0.887 mAP50-95), with 96.8% precision and 94.6% recall. Dataset: SCD (Yang, Wang et
+          al., Sensors 2022), CC BY-NC-SA 4.0, so the trained model is for non-commercial use. Model code: Ultralytics
+          YOLO, AGPL-3.0.
         </p>
       </section>
 
@@ -376,8 +376,8 @@ export default function HowItWorksPage() {
         <Link href="/capture" className="rounded-md bg-foreground px-4 py-2 font-medium text-background">
           Open the camera
         </Link>
-        <Link href="/pallets" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
-          See a pallet map
+        <Link href="/results" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
+          Open the dashboard
         </Link>
       </div>
     </main>

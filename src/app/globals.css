@@ -1,46 +1,105 @@
 @import "tailwindcss";
 
+/* The site is dark throughout: `dark:` styles apply because <html> carries the "dark" class,
+   whatever the device's own setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: dark;
+  --background: #0b0b0d;
+  --foreground: #ededed;
+  /* Panels sit one step above the page; charts are drawn on this surface. */
+  --surface: #16161a;
+  --surface-raised: #1d1d22;
+  --hairline: rgba(255, 255, 255, 0.1);
+  --text-secondary: #9c9c9c;
   /* Status colours: always shown with an icon and a word, never colour alone. */
   --good: #0aac23;
   --warning: #fbb315;
   --critical: #dc3c3d;
   /* One series colour for single-series charts. */
-  --series-1: #257de0;
-  --grid: #e7e7e7;
-  --cardboard: #e4cfa8;
-  --pallet: #c9b48f;
+  --series-1: #338ced;
+  --grid: #303030;
+  --axis: #474747;
+  --cardboard: #6b5a3c;
+  --pallet: #4a3f2e;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-hairline: var(--hairline);
+  --color-muted: var(--text-secondary);
   --color-good: var(--good);
   --color-warning: var(--warning);
   --color-critical: var(--critical);
   --color-series-1: var(--series-1);
   --color-grid: var(--grid);
+  --color-axis: var(--axis);
   --color-cardboard: var(--cardboard);
   --color-pallet: var(--pallet);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-    --series-1: #338ced;
-    --grid: #303030;
-    --cardboard: #6b5a3c;
-    --pallet: #4a3f2e;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/* The page backdrop: a faint blueprint grid fading out from the top, under a soft blue glow.
+   Decoration only, behind everything; no data is drawn with it. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60rem 30rem at 15% -10%, rgba(51, 140, 237, 0.16), transparent 70%),
+    radial-gradient(50rem 25rem at 100% 0%, rgba(10, 172, 35, 0.08), transparent 70%);
+}
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: linear-gradient(to bottom, black, transparent 70%);
+}
+
+/* A glass panel: the surface colour, slightly see-through over the backdrop, with a hairline ring. */
+.panel {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid var(--hairline);
+  border-radius: 1rem;
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* The small uppercase label above a panel's content. */
+.eyebrow {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.6875rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(10, 172, 35, 0.55); }
+  70% { box-shadow: 0 0 0 8px rgba(10, 172, 35, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(10, 172, 35, 0); }
+}
+.live-dot {
+  animation: live-pulse 2s infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-dot {
+    animation: none;
+  }
 }

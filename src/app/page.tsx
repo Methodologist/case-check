@@ -1,55 +1,71 @@
 import Link from "next/link";
 
-const REPO ="https://github.com/Methodologist/case-check";
+const REPO = "https://github.com/Methodologist/case-check";
 const FIRST_PROJECT = "https://github.com/Methodologist/casting-defect-inspection";
 
-const checks = [
-  ["Each case", "Tape, bulge, size, label and damage, checked before stacking."],
-  ["Each layer", "Every case in its planned slot, with no gaps or overhang."],
-  ["The finished pallet", "Labels facing out, no lean, no shifted layer."],
+const STAGES: { title: string; built: string[]; planned: string[] }[] = [
+  { title: "Stack sides", built: ["Gaps between case fronts", "Turned cases showing a side", "Tilt against neighbours"], planned: ["Labels facing out"] },
+  { title: "Each layer, from above", built: ["Case in its planned slot", "Shift, turn and overhang in mm"], planned: [] },
+  { title: "Each case", built: ["Size in mm from a printed marker", "Photo sharpness"], planned: ["Tape on the seam", "Label and barcode", "Damage"] },
 ];
 
 export default function Home() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-8 px-4 py-16">
-      <header className="flex flex-col gap-3">
-        <p className="text-sm font-medium uppercase tracking-wide text-zinc-500">Prototype, under construction</p>
-        <h1 className="text-3xl font-semibold tracking-tight">Case check</h1>
-        <p className="text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-          A phone camera checks shipping cases before and after they are stacked on a pallet, and saves every
-          result with its photo.
+    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-12 px-4 py-16">
+      <header className="flex max-w-3xl flex-col gap-5">
+        <p className="eyebrow">Academic prototype · computer vision</p>
+        <h1 className="bg-gradient-to-r from-white via-white to-zinc-400 bg-clip-text text-4xl font-semibold tracking-tight text-transparent sm:text-6xl">
+          Check how cases are stacked, with a phone camera.
+        </h1>
+        <p className="text-lg leading-8 text-zinc-300">
+          A model trained to outline every case finds the boxes; geometry then measures gaps, turns and tilt. It all runs in the
+          phone&apos;s browser in under a second, and every saved check keeps its photo.
         </p>
+        <div className="flex flex-wrap gap-3">
+          <Link href="/capture" className="rounded-full bg-white px-5 py-2.5 font-medium text-zinc-950 hover:bg-zinc-200">
+            Open the camera
+          </Link>
+          <Link href="/results" className="rounded-full border border-hairline bg-surface/60 px-5 py-2.5 text-zinc-100 hover:bg-white/5">
+            Dashboard
+          </Link>
+          <Link href="/how-it-works" className="rounded-full border border-hairline bg-surface/60 px-5 py-2.5 text-zinc-100 hover:bg-white/5">
+            How it works
+          </Link>
+        </div>
       </header>
 
-      <div className="flex flex-wrap gap-3">
-        <Link href="/capture" className="rounded-md bg-foreground px-4 py-2 font-medium text-background">
-          Open the camera
-        </Link>
-        <Link href="/results" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
-          See line data
-        </Link>
-        <Link href="/pallets" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
-          Pallet maps
-        </Link>
-        <Link href="/how-it-works" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
-          How it works
-        </Link>
-      </div>
-
-      <ol className="flex flex-col gap-4">
-        {checks.map(([title, text], i) => (
-          <li key={title} className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-            <p className="font-medium">
-              {i + 1}. {title}
-            </p>
-            <p className="text-zinc-600 dark:text-zinc-400">{text}</p>
-          </li>
+      <section aria-label="What it checks" className="grid gap-4 md:grid-cols-3">
+        {STAGES.map((s) => (
+          <div key={s.title} className="panel flex flex-col gap-4 p-6">
+            <h2 className="text-lg font-semibold">{s.title}</h2>
+            <ul className="flex flex-col gap-2 text-sm">
+              {s.built.map((b) => (
+                <li key={b} className="flex items-start gap-2 text-zinc-200">
+                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-good" />
+                  {b}
+                </li>
+              ))}
+              {s.planned.map((p) => (
+                <li key={p} className="flex items-start gap-2 text-muted">
+                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full border border-zinc-500" />
+                  {p} <span className="eyebrow ml-auto shrink-0 !text-[10px]">planned</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         ))}
-      </ol>
+      </section>
 
-      <p className="text-zinc-600 dark:text-zinc-400">
-        Code and progress: <a className="underline" href={REPO}>github.com/Methodologist/case-check</a>. It
-        follows on from <a className="underline" href={FIRST_PROJECT}>casting-defect-inspection</a>.
+      <p className="text-sm text-muted">
+        A 2D check from one photo: a second pair of eyes, not a replacement for line equipment. Code:{" "}
+        <a className="text-zinc-200 underline underline-offset-4" href={REPO}>
+          github.com/Methodologist/case-check
+        </a>
+        , following{" "}
+        <a className="text-zinc-200 underline underline-offset-4" href={FIRST_PROJECT}>
+          casting-defect-inspection
+        </a>
+        .
       </p>
     </main>
   );

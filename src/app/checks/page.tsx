@@ -16,7 +16,8 @@ export default function SavedChecksPage() {
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8">
       <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">Saved checks</h1>
+        <p className="eyebrow">Records</p>
+        <h1 className="text-3xl font-semibold tracking-tight">Saved checks</h1>
         <p className="text-zinc-600 dark:text-zinc-400">
           Real photos saved from the camera page, newest first. Only you can see them.
         </p>
@@ -70,7 +71,7 @@ async function SavedList() {
           <li key={r.id}>
             <Link
               href={`/checks/${r.id}`}
-              className="flex h-full flex-col gap-2 rounded-lg border border-zinc-200 p-3 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-900"
+              className="panel flex h-full flex-col gap-2 p-3 transition hover:border-white/25"
             >
               {(r.overlay_key || r.photo_key) && (
                 // A private photo served by our own route: next/image can't fetch it with the session.
@@ -100,8 +101,8 @@ async function SavedList() {
 
 function Tile({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">{label}</p>
+    <div className="panel p-4">
+      <p className="eyebrow">{label}</p>
       <p className="mt-1 text-3xl font-semibold tabular-nums">{value}</p>
     </div>
   );
