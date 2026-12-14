@@ -37,6 +37,21 @@ export interface FaceSplit {
   front: [number, number];
 }
 
+/**
+ * Narrowest case (in the model's 640-pixel input) whose faces are split and gaps measured. Its
+ * edges are found to about ±2 pixels, so the 4% review limit (FACE_GAP) needs a case at least
+ * ~60 pixels across to mean anything; narrower ones are left unchecked rather than guessed at.
+ */
+export const MIN_FACE_PX = 64;
+
+/**
+ * Lowest model confidence for a case to take part in the alignment checks. Below it the
+ * detections are mostly not cases at all (a pallet deck, a strip of the top seen at a slant), and
+ * one of those compared with real fronts reads as a case out of line. Such cases are left
+ * unchecked, which makes the photo a review, never a pass.
+ */
+export const MIN_ALIGN_SCORE = 0.6;
+
 /** Share of the case's rows a crease must run through, so print isn't taken for a face edge. */
 const CREASE_COVERAGE = 0.7;
 /** A crease's edge strength against the case's typical column (the median). */
@@ -50,7 +65,7 @@ const CREASE_SHADE = 6;
  * middle 60% of the case's rows, where its top and bottom faces can't interfere.
  */
 export function splitFaces(gray: Float32Array, width: number, height: number, m: MaskPixels): FaceSplit | null {
-  if (m.w < 12 || m.h < 12) return null;
+  if (m.w < MIN_FACE_PX || m.h < 12) return null;
   const pad = Math.max(3, Math.round(m.w * 0.04));
   const xa = Math.max(1, m.x0 - pad), xb = Math.min(width - 2, m.x0 + m.w - 1 + pad);
   const ya = Math.max(1, Math.round(m.y0 + m.h * 0.2)), yb = Math.min(height - 2, Math.round(m.y0 + m.h * 0.8));
@@ -116,7 +131,18 @@ export function splitFaces(gray: Float32Array, width: number, height: number, m:
     const strip = Math.max(3, Math.round((R - L) * 0.06));
     const isPeak = (i: number) =>
       profile[i] > 0 && profile[i] >= profile[Math.max(0, i - 1)] && profile[i] >= profile[Math.min(cols - 1, i + 1)];
-    /** Whether line K is one edge of a band (a label): another line beyond which the shade returns. */
+    // Mean grey of each column over the same rows, for following the shade across the case.
+    const column = new Float32Array(cols);
+    for (let y = ya; y <= yb; y++) for (let i = 0; i < cols; i++) column[i] += gray[y * width + xa + i] / rows;
+    const col = (i: number) => column[Math.min(cols - 1, Math.max(0, i))];
+    /**
+     * Whether line K is one edge of a band (a label or printed panel): going away from K on the
+     * side whose shade differs, some later line inside the case steps the shade back to the other
+     * side's: label-like just before it, the other side's shade just after. A side face keeps its
+     * own shade out to the case's edge, and lighting that drifts across a face (a gradual change,
+     * with no line) doesn't count. Checking every line, not only the next, isn't thrown by print
+     * inside the label.
+     */
     const bandEdge = (K: number) => {
       const k = xa + K;
       const leftShade = shade(k - 1 - strip, k - 2);
@@ -125,13 +151,13 @@ export function splitFaces(gray: Float32Array, width: number, height: number, m:
       for (const dir of [-1, 1] as const) {
         const near = dir < 0 ? leftShade : rightShade;
         const opposite = dir < 0 ? rightShade : leftShade;
-        // The band's far edge: the next strong line that way, short of the case's outer edge.
-        for (let j = K + dir * 3; dir < 0 ? j >= inner0 : j <= inner1; j += dir) {
-          if (!isPeak(j) || profile[j] < 0.4 * profile[K]) continue;
-          const J = xa + j;
-          const beyond = dir < 0 ? shade(J - 1 - strip, J - 2) : shade(J + 2, J + 1 + strip);
-          if (beyond !== null && Math.abs(beyond - opposite) < 0.5 * Math.abs(near - opposite)) return true;
-          break;
+        const tolerance = 0.5 * Math.abs(near - opposite);
+        // Lines up to the outer edge's own width (lo..hi), so the case's edge itself isn't one.
+        for (let j = K + dir * 2; dir < 0 ? j >= lo : j <= hi; j += dir) {
+          if (!isPeak(j) || profile[j] < 0.3 * profile[K]) continue;
+          const before = (col(j - 3 * dir) + col(j - 2 * dir)) / 2;
+          const after = Math.min(Math.abs(col(j + 2 * dir) - opposite), Math.abs(col(j + 3 * dir) - opposite));
+          if (Math.abs(before - near) < Math.abs(before - opposite) && after < tolerance) return true;
         }
       }
       return false;
@@ -232,8 +258,11 @@ const level = (share: number): Verdict => (share > FACE_GAP.fail ? "fail" : shar
  * between each pair of neighbouring fronts, and look for end cases whose outer side shows.
  * `photoWidth` locates the camera: on the photo's centre line (an uncropped photo).
  */
-export function faceAlignment(cases: readonly { box: Box; faces: FaceSplit | null }[], photoWidth: number): FaceAlignment {
-  const idx = cases.flatMap((c, i) => (c.faces ? [i] : [])).sort((i, j) => cases[i].box[1] + cases[i].box[3] - cases[j].box[1] - cases[j].box[3]);
+export function faceAlignment(
+  cases: readonly { box: Box; faces: FaceSplit | null; score?: number }[],
+  photoWidth: number,
+): FaceAlignment {
+  const idx = cases.flatMap((c, i) => (c.faces && (c.score ?? 1) >= MIN_ALIGN_SCORE ? [i] : [])).sort((i, j) => cases[i].box[1] + cases[i].box[3] - cases[j].box[1] - cases[j].box[3]);
   const rows: { members: number[]; y0: number; y1: number }[] = [];
   for (const i of idx) {
     const [, y0, , y1] = cases[i].box;

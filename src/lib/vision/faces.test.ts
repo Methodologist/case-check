@@ -87,6 +87,13 @@ describe("splitFaces", () => {
     expect(f.crease).toBeNull();
   });
 
+  it("leaves a case too small to measure gaps on unsplit", () => {
+    // 40 px across: edges found to about ±2 px are ±5% of it, past the 4% gap limit.
+    const g = new Float32Array(W * H).fill(250);
+    for (let y = 20; y < 100; y++) for (let x = 40; x < 80; x++) g[y * W + x] = x < 70 ? 170 : 110;
+    expect(splitFaces(g, W, H, maskFor(40, 80))).toBeNull();
+  });
+
   it("keeps only the front's columns for its own edge angle", () => {
     const m = maskFor(40, 170);
     const f = splitFaces(caseImage(true), W, H, m)!;
@@ -119,6 +126,21 @@ describe("faceAlignment", () => {
     expect(al.gaps).toHaveLength(1);
     expect(al.gaps[0]).toMatchObject({ a: 0, b: 1, gapPx: 0, verdict: "pass", sideShowing: false });
     expect(al.flares).toEqual([]);
+  });
+
+  it("leaves out detections the model isn't confident are cases", () => {
+    // A low-confidence strip (a pallet deck) between two cases would otherwise make two gaps.
+    const al = faceAlignment(
+      [
+        { box: box(0, 100, 0, 60), faces: face(0, 100), score: 0.9 },
+        { box: box(120, 140, 0, 60), faces: face(120, 140), score: 0.45 },
+        { box: box(100, 200, 0, 60), faces: face(100, 200), score: 0.9 },
+      ],
+      200,
+    );
+    expect(al.rows).toEqual([[0, 2]]);
+    expect(al.gaps).toHaveLength(1);
+    expect(al.gaps[0]).toMatchObject({ a: 0, b: 2, verdict: "pass" });
   });
 
   it("flags an end case that flares out: no gap between fronts, but its outer side shows", () => {

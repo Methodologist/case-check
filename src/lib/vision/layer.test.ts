@@ -167,6 +167,14 @@ describe("relativeAngles", () => {
     expect(r.offDeg[3]).toBeNull();
     expect(r.compared).toBe(3);
   });
+
+  it("leaves out detections the model isn't confident are cases", () => {
+    const cases = [square(0, 0), square(200, 0.5), square(400, 0), square(600, 12)].map((outline, i) => ({ outline, score: i === 3 ? 0.45 : 0.9 }));
+    const r = relativeAngles(cases)!;
+    expect(r.compared).toBe(3);
+    expect(r.offDeg[3]).toBeNull();
+    expect(r.verdicts).toEqual(["pass", "pass", "pass", null]);
+  });
 });
 
 describe("edgeDegOnPallet", () => {

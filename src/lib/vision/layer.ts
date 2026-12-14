@@ -23,7 +23,7 @@ import type { Point } from "../scale";
 import type { SeenMarker } from "./aim";
 import type { Box } from "./carton-seg";
 import { angleFromHistogram, MIN_EDGE_STRENGTH, type EdgeAngle } from "./edge-angle";
-import type { FaceSplit } from "./faces";
+import { type FaceSplit, MIN_ALIGN_SCORE } from "./faces";
 import { centroid, minAreaRect, MIN_FILL, outlineFill, rectAtAngle, type RotatedRect } from "./measure";
 
 /** A 3 x 3 projective transform, row-major, with the last entry scaled to 1. */
@@ -348,6 +348,8 @@ export interface RelativeCase {
   edge?: EdgeAngle | null;
   faces?: FaceSplit | null;
   frontEdge?: EdgeAngle | null;
+  /** Model confidence; cases under MIN_ALIGN_SCORE are left out. */
+  score?: number;
 }
 
 /** Fewer cases than this and there is no "usual" angle to compare against. */
@@ -361,6 +363,7 @@ export const MIN_RELATIVE_CASES = 3;
  */
 export function relativeAngles(cases: readonly RelativeCase[]): RelativeAngles | null {
   const angles = cases.map((c) => {
+    if ((c.score ?? 1) < MIN_ALIGN_SCORE) return null;
     // With its faces found, a case's front face is compared even if it shows a side face too.
     const front = c.faces ? trustedEdgeDeg({ edge: c.frontEdge }) : null;
     if (front !== null) return foldQuarterTurn(front);

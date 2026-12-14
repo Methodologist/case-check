@@ -10,7 +10,7 @@ import { assessAim, stepAutoCapture, type AutoCaptureState, type SeenMarker } fr
 import { detectCartons, loadCartonModel, ModelMissingError, type CartonResult } from "@/lib/vision/carton-model";
 import { analyzeImage, preloadOpenCv } from "@/lib/vision/cv-client";
 import { DEFAULT_MARKER_MM } from "@/lib/vision/markers";
-import { FACE_GAP, faceAlignment } from "@/lib/vision/faces";
+import { FACE_GAP, faceAlignment, MIN_FACE_PX } from "@/lib/vision/faces";
 import { analyzeLayer, caseRect, MIN_RELATIVE_CASES, relativeAngles } from "@/lib/vision/layer";
 import { caseAt, centroid, inputPixelPx, measureCase, MIN_FILL, touchesEdge, type CaseMeasurement, type RotatedRect } from "@/lib/vision/measure";
 import { AimChecklist, AimOverlay } from "./aim-overlay";
@@ -329,16 +329,22 @@ function checkOrientation(
     });
   });
 
-  // A case no check could look at is never a pass: say so and ask for a look.
+  // A case no check could look at is never a pass: say so and ask for a look. Nor is one too small
+  // in the photo for its gaps to be measured, even if its tilt was checked.
   const unchecked = result.cartons.length - checked.size;
+  const tooSmall = result.cartons.filter((c) => (c.box[2] - c.box[0]) * result.letterbox.scale < MIN_FACE_PX).length;
   let verdict = worst(findings.map((f) => f.verdict));
-  if ((unchecked || faces.unclear.length) && verdict === "pass") verdict = "review";
+  if ((unchecked || faces.unclear.length || tooSmall) && verdict === "pass") verdict = "review";
   const pairs = faces.gaps.length;
   const summary =
     `Alignment: ${plural(pairs, "neighbouring pair")} of fronts checked in ${plural(faces.rows.filter((r) => r.length > 1).length, "row")}` +
     (rel ? `, ${plural(rel.compared, "front")} compared for tilt` : "") +
     (findings.length ? `; ${plural(outOfLine.size, "case")} out of line` : "; all flush and square to each other") +
     (unchecked ? `. ${plural(unchecked, "case")} couldn't be checked, so a person should look` : "") +
+    (tooSmall
+      ? `. ${plural(tooSmall, "case")} ${tooSmall === 1 ? "is" : "are"} too small in the photo to measure gaps between fronts; ` +
+        "move closer so each case fills more of the picture"
+      : "") +
     (faces.unclear.length
       ? `. ${plural(faces.unclear.length, "end case")} (${faces.unclear.map((i) => i + 1).join(", ")}) show${faces.unclear.length === 1 ? "s" : ""} an outer side the camera may have seen round; photograph from in front of ${faces.unclear.length === 1 ? "it" : "them"} to check`
       : "");
