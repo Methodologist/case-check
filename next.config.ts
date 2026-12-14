@@ -1,7 +1,23 @@
 import type { NextConfig } from "next";
 
+/**
+ * Security headers on every response. The CSP is only frame-ancestors (no other site may show
+ * these pages in a frame, so the sign-in form can't be overlaid); a script policy would also need
+ * allowances for OpenCV.js and the model runtime's WebAssembly and workers.
+ */
+const SECURITY_HEADERS = [
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Strict-Transport-Security", value: "max-age=31536000" },
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
+];
+
 const nextConfig: NextConfig = {
-  /* config options here */
+  async headers() {
+    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+  },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

@@ -2,13 +2,8 @@
 
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { safeNext, siteOrigin } from "@/lib/backend/redirects";
 import { anonClient, signInOnServer, signOutOnServer } from "@/lib/backend/server";
-
-/** Only a path on this site, so a crafted link can't send someone elsewhere after sign-in. */
-function safeNext(v: FormDataEntryValue | null): string | null {
-  const s = typeof v === "string" ? v : "";
-  return s.startsWith("/") && !s.startsWith("//") && !s.startsWith("/\\") ? s : null;
-}
 
 export async function signIn(formData: FormData) {
   const email = String(formData.get("email") ?? "").trim();
@@ -31,20 +26,19 @@ export async function signOut() {
   redirect("/");
 }
 
-/** This site's own origin, from the request (the emailed link comes back here). */
-async function siteOrigin(): Promise<string> {
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
-  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
-  return `${proto.split(",")[0]}://${host.split(",")[0]}`;
-}
-
 export async function requestReset(formData: FormData) {
   const email = String(formData.get("email") ?? "").trim();
   const backend = anonClient();
-  if (backend && email) {
+  // The emailed link's address comes from configuration, never from the request's headers.
+  const { AMPLIFY_APP_URL, SITE_URL } = process.env;
+  const origin = siteOrigin({ AMPLIFY_APP_URL, SITE_URL }, (await headers()).get("host"));
+  if (backend && !origin) {
+    console.error("password reset: set SITE_URL on this environment so the emailed link has somewhere to go");
+    redirect("/login?error=RESET_UNAVAILABLE");
+  }
+  if (backend && origin && email) {
     // Answers the same whether or not the address has an account, so neither does this page.
-    await backend.auth.requestPasswordReset({ email, redirectTo: `${await siteOrigin()}/reset-password` });
+    await backend.auth.requestPasswordReset({ email, redirectTo: `${origin}/reset-password` });
   }
   redirect("/login?reset=sent");
 }

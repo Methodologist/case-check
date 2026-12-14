@@ -9,6 +9,7 @@ const ERRORS: Record<string, string> = {
   INVALID_EMAIL_OR_PASSWORD: "That email and password don't match an account.",
   UNREACHABLE: "The sign-in server can't be reached. Try again in a moment.",
   NO_BACKEND: "Sign-in isn't set up on this server.",
+  RESET_UNAVAILABLE: "Password reset isn't set up on this server yet.",
 };
 
 const input = "rounded-md border border-zinc-300 px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900";
