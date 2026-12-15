@@ -138,7 +138,8 @@ against its neighbours or the layer plan) and **Damage**. A badge reads "Not run
 run, never "Pass". The damage model runs in the same browser worker as the carton model, right after it,
 on crops from the full-size photo (`src/lib/vision/damage.ts`, `carton.worker.ts`); the live aiming view
 skips it to stay fast. Cases cut off by the photo's edge aren't scored (the model, trained on whole
-cases, read the cut as damage). Flagged cases get a dashed box, their score and the heatmap; saved checks keep
+cases, read the cut as damage). Flagged cases keep their original box and get the heatmap and a tag naming the
+verdict and score ("✕ Fail: damage 0.64"), in amber (look at it) or red (rejected), as inspection screens do; saved checks keep
 both results. If the model file isn't on the server, the carton checks still run and the page says so.
 
 1. **Crop each case** from its outline, with a little margin, resized to 224 px. Cases smaller than about

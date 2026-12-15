@@ -27,11 +27,14 @@ const VERDICT_RGB: Record<Verdict, [number, number, number]> = {
   fail: [239, 68, 68],
 };
 const UNCHECKED: [number, number, number] = [161, 161, 170];
+/** Damage tags name the check and its verdict with the badges' icons, so colour is never the only cue. */
+const DAMAGE_TAG: Record<Exclude<Verdict, "pass">, string> = { review: "! Review", fail: "✕ Fail" };
 
 /**
  * The photo with each case the model found shaded, boxed and numbered (1 = most confident), the
  * markers OpenCV found, and, when a case was measured, its measured rectangle and size. Cases the
- * damage check flagged get a heatmap of where the model sees damage, a dashed box and their score.
+ * damage check flagged get a heatmap of where the model sees damage and a tag with their score and
+ * verdict, in the verdict's colour (amber to look at, red rejected); they keep their original box.
  */
 export function CartonOverlay({
   url,
@@ -210,22 +213,16 @@ export function CartonOverlay({
         tag(`${i + 1}  ${Math.round(c.score * 100)}%`, x1, y1 - fontPx - line * 4, `rgb(${r} ${g} ${b})`, "#000");
       });
 
-      // Damage flags: a dashed box (alignment uses solid lines) and the score, at the case's top left.
-      // Where outlines overlap, a score that would land on another is left off (the list has them all).
+      // Damage tags: the verdict and score at the case's top left, over its original box (no box of
+      // their own). Where outlines overlap, a tag that would land on another is left off (the list has
+      // them all).
       const damageTags: { left: number; top: number; right: number; bottom: number }[] = [];
       result.cartons.forEach((c, i) => {
         const v = damage?.cases[i];
         if (!c.damage || !v || v === "pass") return;
         const [r, g, b] = VERDICT_RGB[v];
-        const [x1, y1, x2, y2] = c.box.map((n) => n * d);
-        ctx.setLineDash([line * 4, line * 2]);
-        for (const [colour, width] of [["#000", line * 2.5], [`rgb(${r} ${g} ${b})`, line]] as const) {
-          ctx.strokeStyle = colour;
-          ctx.lineWidth = width;
-          ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-        }
-        ctx.setLineDash([]);
-        const text = `Damage ${c.damage.score.toFixed(2)}`;
+        const [x1, y1] = c.box.map((n) => n * d);
+        const text = `${DAMAGE_TAG[v]}: damage ${c.damage.score.toFixed(2)}`;
         const at = { left: x1 + line * 2, top: y1 + line * 2, right: x1 + line * 6 + ctx.measureText(text).width, bottom: y1 + line * 6 + fontPx };
         if (damageTags.some((t) => at.left < t.right && t.left < at.right && at.top < t.bottom && t.top < at.bottom)) return;
         damageTags.push(tag(text, at.left, at.top, `rgb(${r} ${g} ${b})`, v === "fail" ? "#fff" : "#000"));
