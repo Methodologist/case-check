@@ -245,7 +245,17 @@ def from_roboflow(spec: str, crops: Crops, min_px: int, device, overrides: dict[
     print(f"    {counts['damaged']} damaged, {counts['intact']} intact crops; {counts['skipped']} boxes skipped")
 
 
-def from_scd(n: int, crops: Crops, min_px: int, seed: int) -> None:
+def jitter_box(x0: float, y0: float, x1: float, y1: float, amount: float, rng: random.Random) -> tuple[float, ...]:
+    """Moves each side by up to `amount` of the box's size, in or out: the carton model's boxes in the
+    app are looser and less exact than hand-drawn outlines, often with a strip of a neighbour."""
+    w, h = x1 - x0, y1 - y0
+    return (x0 + rng.uniform(-amount, amount) * w, y0 + rng.uniform(-amount, amount) * h,
+            x1 + rng.uniform(-amount, amount) * w, y1 + rng.uniform(-amount, amount) * h)
+
+
+def from_scd(n: int, crops: Crops, min_px: int, seed: int, per_photo: int = 2, jitter: float = 0.0) -> None:
+    """Intact cases from SCD's warehouse photos: stacked, in ordinary light, some cut off by the photo's
+    edge, which is what the app sees and what the parcel sets lack."""
     labels = sorted((SCD_YOLO / "labels" / "train").glob("*.txt"))
     if not labels:
         print("  SCD not converted: skipped")
@@ -262,9 +272,12 @@ def from_scd(n: int, crops: Crops, min_px: int, seed: int) -> None:
         h, w = img.shape[:2]
         polys = [np.asarray(l.split()[1:], dtype=float).reshape(-1, 2) * [w, h] for l in lab.read_text().splitlines() if len(l.split()) > 6]
         rng.shuffle(polys)
-        for p in polys[:2]:  # at most two cases per photo, for variety
+        for p in polys[:per_photo]:  # a few cases per photo, for variety
             before = len(crops.rows)
-            crops.add(crop_box(img, *p.min(0), *p.max(0)), "intact", "scd", f"{lab.stem}.jpg", min_px)
+            box = (*p.min(0), *p.max(0))
+            if jitter:
+                box = jitter_box(*box, jitter, rng)
+            crops.add(crop_box(img, *box), "intact", "scd", f"{lab.stem}.jpg", min_px)
             taken += len(crops.rows) - before
     print(f"  SCD: {taken} intact case crops")
 
@@ -303,6 +316,8 @@ def main() -> None:
     ap.add_argument("--packages", type=Path, default=DEFAULT_PACKAGES, help="Roboflow packages set, folder format")
     ap.add_argument("--roboflow", action="append", default=[], help="workspace/project/version of a CC BY 4.0 set")
     ap.add_argument("--scd", type=int, default=1000, help="intact SCD case crops to add")
+    ap.add_argument("--scd-per-photo", type=int, default=2, help="most SCD cases taken from one photo")
+    ap.add_argument("--scd-jitter", type=float, default=0.0, help="move each side of an SCD box by up to this share of its size")
     ap.add_argument("--min-px", type=int, default=64, help="skip crops smaller than this across")
     ap.add_argument("--dup-bits", type=int, default=4, help="perceptual-hash distance counted as a near-duplicate")
     ap.add_argument("--exclude", type=Path, help="text file of origins to leave out (one per line), e.g. mislabelled photos")
@@ -332,7 +347,7 @@ def main() -> None:
         print(f"  packages set not found at {args.packages}: skipped")
     for spec in args.roboflow:
         from_roboflow(spec, crops, args.min_px, device, overrides)
-    from_scd(args.scd, crops, args.min_px, args.seed)
+    from_scd(args.scd, crops, args.min_px, args.seed, args.scd_per_photo, args.scd_jitter)
 
     keep = [i for i, r in enumerate(crops.rows) if r["origin"] not in excluded]
     if len(keep) < len(crops.rows):

@@ -65,7 +65,7 @@ export interface DamageCheck {
   verdict: Verdict | null;
   summary: string;
   findings: Finding[];
-  /** Per case (index into result.cartons): its verdict, or null if it was too small to check. */
+  /** Per case (index into result.cartons): its verdict, or null if it wasn't checked (too small, or cut off). */
   cases: (Verdict | null)[];
 }
 
@@ -242,8 +242,16 @@ function checkDamage(result: CartonResult, orientation: Orientation | null): { d
   if (run.status === "error") return { damage: null, damageNote: `The damage check failed: ${run.message}` };
   const findings: Finding[] = [];
   const flagged: string[] = [];
+  // A case cut off by the photo's edge isn't judged: half a case can't be called intact or damaged,
+  // and the model, trained on whole cases, reads the cut as damage.
+  const edge = 2 * inputPixelPx(result.letterbox);
+  let cutOff = 0;
   const cases = result.cartons.map((c, i) => {
     if (!c.damage) return null;
+    if (touchesEdge(c.box, result.width, result.height, edge)) {
+      cutOff++;
+      return null;
+    }
     const slot = slotOf(i, orientation);
     const who = slot ? `Case in slot ${slot}` : `Case ${i + 1}`;
     const f = damageFinding(c.damage.score, who);
@@ -254,16 +262,21 @@ function checkDamage(result: CartonResult, orientation: Orientation | null): { d
     return judgeDamage(c.damage.score);
   });
   const judged = cases.filter((v): v is Verdict => v !== null);
-  const small = n - judged.length;
-  const smallText = small ? `${plural(small, "case")} too small in the photo to check; move closer so each case fills more of it` : "";
-  if (!judged.length) return { damage: { verdict: null, summary: `Damage: not checked, ${smallText}`, findings, cases }, damageNote: null };
+  const small = n - judged.length - cutOff;
+  const skipped = [
+    small ? `${plural(small, "case")} too small in the photo to check; move closer so each case fills more of it` : "",
+    cutOff ? `${plural(cutOff, "case")} cut off by the edge of the photo, so not checked` : "",
+  ].filter(Boolean);
+  if (!judged.length) {
+    return { damage: { verdict: null, summary: `Damage: not checked. ${skipped.join(". ")}`, findings, cases }, damageNote: null };
+  }
   // As with alignment, a case the check couldn't look at is never a pass.
   let verdict = worst(judged);
-  if (small && verdict === "pass") verdict = "review";
+  if (skipped.length && verdict === "pass") verdict = "review";
   const summary =
     `Damage: ${plural(judged.length, "case")} checked` +
     (flagged.length ? `; ${flagged.length} may be damaged (${flagged.join(", ")})` : ", none look damaged") +
-    (small ? `. ${smallText}` : "");
+    (skipped.length ? `. ${skipped.join(". ")}` : "");
   return { damage: { verdict, summary, findings, cases }, damageNote: null };
 }
 
