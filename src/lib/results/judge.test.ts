@@ -139,8 +139,8 @@ describe("damage check", () => {
     expect(damageFinding(0.72, "Case 3")).toEqual({
       code: "damage",
       verdict: "fail",
-      detail: "Case 3: damage model score 0.72 (review above 0.35, reject above 0.6)",
+      detail: "Case 3: damage model score 0.72 (review above 0.35, reject above 0.7)",
     });
-    expect(damageFinding(0.4)?.detail).toBe("Damage model score 0.40 (review above 0.35, reject above 0.6)");
+    expect(damageFinding(0.4)?.detail).toBe("Damage model score 0.40 (review above 0.35, reject above 0.7)");
   });
 });

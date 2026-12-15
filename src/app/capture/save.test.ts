@@ -42,7 +42,7 @@ const orientation: Orientation = {
 const damage: DamageCheck = {
   verdict: "fail",
   summary: "Damage: 2 cases checked; 1 may be damaged (2)",
-  findings: [{ code: "damage", verdict: "fail", detail: "Case 2: damage model score 0.81 (review above 0.35, reject above 0.6)", area: { x: 0.1, y: 0.125, w: 0.3, h: 0.25 } }],
+  findings: [{ code: "damage", verdict: "fail", detail: "Case 2: damage model score 0.81 (review above 0.35, reject above 0.7)", area: { x: 0.1, y: 0.125, w: 0.3, h: 0.25 } }],
   cases: ["pass", "fail"],
 };
 

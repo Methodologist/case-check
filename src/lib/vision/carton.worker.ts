@@ -6,7 +6,7 @@
 import type { InferenceSession } from "onnxruntime-web";
 import type { Carton, CartonResult, DamageRun, WorkerReply, WorkerRequest } from "./carton-model";
 import { decodeDetections, INPUT_SIZE, letterbox, maskFor, maskPixels, outlineOf, toImageBox, toInputTensor } from "./carton-seg";
-import { bigEnough, type CartonDamage, DAMAGE_INPUT, damageCrop, fitCrop } from "./damage";
+import { bigEnough, type CartonDamage, DAMAGE_INPUT, damageCrop, fitCrop, mirrorCam, mirrorPlanes } from "./damage";
 import { edgeAngle, toGray } from "./edge-angle";
 import { facesToPhoto, frontMask, splitFaces } from "./faces";
 
@@ -102,13 +102,13 @@ async function detect(bitmap: ImageBitmap, minScore: number, modelUrl: string, w
   return { model: "", width, height, letterbox: lb, maskSize, cartons, ms: performance.now() - t0, damage: { status: "skipped" } };
 }
 
-/** At most this many crops go through the damage model at once (memory on phones). */
-const DAMAGE_BATCH = 8;
+/** At most this many crops go through the damage model at once, each twice (memory on phones). */
+const DAMAGE_BATCH = 4;
 
 /**
  * The second check: each case cropped from the full photo (not the small model input), fitted
- * into the damage model's square, and scored. Fills in carton.damage; cases too small to judge
- * keep null.
+ * into the damage model's square, and scored as it is and mirrored, the two averaged. Fills in
+ * carton.damage; cases too small to judge keep null.
  */
 async function checkDamage(bitmap: ImageBitmap, cartons: Carton[], url: string, model: string, wasmUrl: string): Promise<DamageRun> {
   let s: InferenceSession | null;
@@ -139,17 +139,25 @@ async function checkDamage(bitmap: ImageBitmap, cartons: Carton[], url: string, 
       data.set(toInputTensor(c2d.getImageData(0, 0, DAMAGE_INPUT, DAMAGE_INPUT).data, DAMAGE_INPUT), k * plane);
       return { scale: fit.scale, padX: fit.padX, padY: fit.padY };
     });
-    const input = new ort.Tensor("float32", data, [batch.length, 3, DAMAGE_INPUT, DAMAGE_INPUT]);
+    // The batch, then the same crops mirrored: one run, 2n images.
+    const both = new Float32Array(2 * data.length);
+    both.set(data);
+    both.set(mirrorPlanes(data), data.length);
+    const n = batch.length;
+    const input = new ort.Tensor("float32", both, [2 * n, 3, DAMAGE_INPUT, DAMAGE_INPUT]);
     const out = await s.run({ [s.inputNames[0]]: input });
     const score = out.score ?? out[s.outputNames[0]];
     const cam = out.cam ?? out[s.outputNames[1]];
     const camSize = cam.dims[cam.dims.length - 1];
     const cell = camSize * camSize;
     const camData = cam.data as Float32Array;
+    const scores = score.data as Float32Array;
     batch.forEach(({ c, crop }, k) => {
+      const plain = camData.slice(k * cell, (k + 1) * cell);
+      const mirrored = mirrorCam(camData.slice((n + k) * cell, (n + k + 1) * cell), camSize);
       const damage: CartonDamage = {
-        score: (score.data as Float32Array)[k],
-        cam: camData.slice(k * cell, (k + 1) * cell),
+        score: (scores[k] + scores[n + k]) / 2,
+        cam: plain.map((v, i) => (v + mirrored[i]) / 2),
         camSize,
         crop,
         fit: fits[k],

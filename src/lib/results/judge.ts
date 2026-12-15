@@ -21,7 +21,9 @@ export const LIMITS = {
   tapeAngleDeg: { review: 2, fail: 4 },
   bulgeMm: { review: 4, fail: 8 },
   sizeMm: { review: 8, fail: 15 },
-  damageScore: { review: 0.35, fail: 0.6 },
+  // Fail at 0.7, not 0.6: on our own photos intact cases in shadow scored up to about 0.66, and on the
+  // test set moving the line from 0.6 to 0.7 marked no more damaged cases as only "review".
+  damageScore: { review: 0.35, fail: 0.7 },
   slotShiftMm: { review: 15, fail: 30 },
   slotRotationDeg: { review: 4, fail: 8 },
   // The case block leaves ~10 mm spare on a 48 x 40 pallet; up to about an inch of overhang is

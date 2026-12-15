@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bigEnough, type CartonDamage, DAMAGE_INPUT, damageAt, damageCrop, fitCrop, heatAt, sigmoid } from "./damage";
+import { bigEnough, type CartonDamage, DAMAGE_INPUT, damageAt, damageCrop, fitCrop, heatAt, mirrorCam, mirrorPlanes, sigmoid } from "./damage";
 
 describe("damageCrop", () => {
   it("adds an 8% margin round the box", () => {
@@ -70,5 +70,16 @@ describe("heatAt", () => {
 
   it("leaves areas under the review level clear", () => {
     expect(heatAt(sure, { x: 168, y: 168 }, 0.35)).toBe(0);
+  });
+});
+
+describe("mirroring", () => {
+  it("flips each row of each plane left to right", () => {
+    // Two 2x2 planes.
+    expect(Array.from(mirrorPlanes(Float32Array.from([1, 2, 3, 4, 5, 6, 7, 8]), 2))).toEqual([2, 1, 4, 3, 6, 5, 8, 7]);
+  });
+
+  it("lines a mirrored heatmap back up with the photo", () => {
+    expect(Array.from(mirrorCam(Float32Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9]), 3))).toEqual([3, 2, 1, 6, 5, 4, 9, 8, 7]);
   });
 });

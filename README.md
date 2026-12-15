@@ -151,7 +151,7 @@ both results. If the model file isn't on the server, the carton checks still run
    draw a heatmap without gradients. The heatmap is clipped to the case's outline and drawn on the same
    photo as the other marks, only for cases over the review limit, with a toggle to hide it.
 4. **Judge with named limits**, tuned to miss as little damage as possible: a damage score over 0.35 asks
-   for review and over 0.6 fails the case. A false alarm costs a person a glance; a missed crushed case
+   for review and over 0.7 fails the case (0.6 at first; see below). A false alarm costs a person a glance; a missed crushed case
    costs a pallet.
 
 **Training data.**
