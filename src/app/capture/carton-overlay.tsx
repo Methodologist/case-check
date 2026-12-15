@@ -5,6 +5,8 @@ import { INPUT_SIZE } from "@/lib/vision/carton-seg";
 import { heatAt } from "@/lib/vision/damage";
 import { LIMITS, overLimit } from "@/lib/results/judge";
 import type { Verdict } from "@/lib/results/types";
+import { caseRect } from "@/lib/vision/layer";
+import { fitOutline, insetPolygon } from "@/lib/vision/outline-fit";
 import { IGNORED_TEXT } from "@/lib/vision/stack-grid";
 import type { PhotoCheck } from "./capture-client";
 
@@ -31,7 +33,7 @@ const UNCHECKED: [number, number, number] = [161, 161, 170];
 const DAMAGE_TAG: Record<Exclude<Verdict, "pass">, string> = { review: "! Review", fail: "✕ Fail" };
 
 /**
- * The photo with each case the model found shaded, boxed and numbered (1 = most confident), the
+ * The photo with each case the model found shaded, outlined and numbered (1 = most confident), the
  * markers OpenCV found, and, when a case was measured, its measured rectangle and size. Cases the
  * damage check flagged get a heatmap of where the model sees damage and a tag with their score and
  * verdict, in the verdict's colour (amber to look at, red rejected); they keep their original box.
@@ -156,14 +158,19 @@ export function CartonOverlay({
         }
       }
 
-      // Each checked case: its rectangle in its verdict colour and a line along its long side, so
+      // A case's outline sits just inside the edge of its shading: drawn on the edge, half the line
+      // would lie outside it. (Photo pixels; the outer black edge of the line meets the shading's.)
+      const inside = (pts: readonly { x: number; y: number }[], width: number) => insetPolygon(pts, width / 2 / d);
+
+      // Each checked case: its outline in its verdict colour and a line along its long side, so
       // a turned case shows at a glance.
       for (const m of orientation?.marks ?? []) {
         const [r, g, b] = VERDICT_RGB[m.verdict];
+        const outline = inside(m.corners, line * 3);
         for (const [colour, width] of [["#000", line * 3], [`rgb(${r} ${g} ${b})`, line * 1.5]] as const) {
           ctx.strokeStyle = colour;
           ctx.lineWidth = width;
-          poly(m.corners);
+          poly(outline);
           ctx.stroke();
           ctx.beginPath();
           ctx.moveTo(m.axis[0].x * d, m.axis[0].y * d);
@@ -206,10 +213,15 @@ export function CartonOverlay({
       result.cartons.forEach((c, i) => {
         if (orientation) return; // the rectangles above replace the plain boxes
         const [r, g, b] = COLOURS[i % COLOURS.length];
-        const [x1, y1, x2, y2] = c.box.map((v) => v * d);
+        const [x1, y1] = c.box.map((v) => v * d);
+        const rect = caseRect(c);
+        const corners = rect
+          ? fitOutline(c.outline.points, rect)
+          : [{ x: c.box[0], y: c.box[1] }, { x: c.box[2], y: c.box[1] }, { x: c.box[2], y: c.box[3] }, { x: c.box[0], y: c.box[3] }];
         ctx.strokeStyle = `rgb(${r} ${g} ${b})`;
         ctx.lineWidth = line;
-        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        poly(inside(corners, line));
+        ctx.stroke();
         tag(`${i + 1}  ${Math.round(c.score * 100)}%`, x1, y1 - fontPx - line * 4, `rgb(${r} ${g} ${b})`, "#000");
       });
 

@@ -14,6 +14,7 @@ import { DEFAULT_MARKER_MM } from "@/lib/vision/markers";
 import { FACE_GAP, faceAlignment, MIN_FACE_PX } from "@/lib/vision/faces";
 import { applyStackGrid, type IgnoredReason } from "@/lib/vision/stack-grid";
 import { analyzeLayer, caseRect, MIN_RELATIVE_CASES, relativeAngles } from "@/lib/vision/layer";
+import { fitOutline } from "@/lib/vision/outline-fit";
 import { caseAt, centroid, inputPixelPx, measureCase, MIN_FILL, touchesEdge, type CaseMeasurement, type RotatedRect } from "@/lib/vision/measure";
 import { AimChecklist, AimOverlay } from "./aim-overlay";
 import { CartonOverlay } from "./carton-overlay";
@@ -229,12 +230,15 @@ function gridNote(ignored: IgnoredReason[], joined: number[]): string {
   return parts.length ? `. ${parts.join("; ")}` : "";
 }
 
-/** Corners and long-side line of a rectangle in the photo. */
-function shapeOf(rect: RotatedRect): Pick<CaseMark, "corners" | "axis" | "center"> {
+/**
+ * Corners and long-side line of a case in the photo: the corners hug the outline's edge (for
+ * drawing), the line follows the rectangle.
+ */
+function shapeOf(rect: RotatedRect, points: readonly Point[]): Pick<CaseMark, "corners" | "axis" | "center"> {
   const t = ((rect.width >= rect.height ? rect.angleDeg : rect.angleDeg + 90) * Math.PI) / 180;
   const half = Math.max(rect.width, rect.height) * 0.4;
   const along = (k: number): Point => ({ x: rect.center.x + k * half * Math.cos(t), y: rect.center.y + k * half * Math.sin(t) });
-  return { corners: rect.corners, axis: [along(-1), along(1)], center: rect.center };
+  return { corners: fitOutline(points, rect), axis: [along(-1), along(1)], center: rect.center };
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -372,13 +376,13 @@ function checkOrientation(
   const marks: CaseMark[] = [];
   result.cartons.forEach((c, i) => {
     if (!checked.has(i)) return;
-    const rect = frontRect(c);
-    if (!rect) return;
+    const front = frontRect(c);
+    if (!front) return;
     const v = worst(caseVerdicts[i]);
     const crease = c.faces?.crease ?? null;
     marks.push({
       index: i,
-      ...shapeOf(rect),
+      ...shapeOf(front.rect, front.points),
       verdict: v,
       text: caseNotes[i].length ? `${i + 1}: ${caseNotes[i].join(", ")}` : `${i + 1}`,
       crease: crease === null ? undefined : [{ x: crease, y: c.box[1] }, { x: crease, y: c.box[3] }],
@@ -407,13 +411,17 @@ function checkOrientation(
   return { orientation: { basis: "relative", verdict, summary, findings, marks, planned: [], gaps }, orientationNote: layerNote };
 }
 
-/** The front face's rectangle in the photo (the whole case when only one face shows). */
-function frontRect(c: CartonResult["cartons"][number]) {
+/** The front face's rectangle in the photo and its edge points (the whole case when only one face shows). */
+function frontRect(c: CartonResult["cartons"][number]): { rect: RotatedRect; points: readonly Point[] } | null {
   const f = c.faces;
-  if (!f) return caseRect(c);
+  if (!f) {
+    const rect = caseRect(c);
+    return rect && { rect, points: c.outline.points };
+  }
   const pts = c.outline.points.filter((p) => p.x >= f.front[0] - 1 && p.x <= f.front[1] + 1);
   const front = { ...c, outline: { ...c.outline, points: pts.length >= 3 ? pts : c.outline.points }, edge: c.frontEdge ?? c.edge };
-  return caseRect(front);
+  const rect = caseRect(front);
+  return rect && { rect, points: front.outline.points };
 }
 
 /** A share as a percentage for a photo label: one decimal under 10%, so 4.3% doesn't read as 4%. */
