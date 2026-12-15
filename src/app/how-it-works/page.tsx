@@ -197,12 +197,15 @@ export default function HowItWorksPage() {
           What the model does and what the rules do
         </h2>
         <div className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-5 dark:border-zinc-800">
-          <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Trained model</p>
-          <p className="font-medium">Answers one question: where is each carton?</p>
+          <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Trained models</p>
+          <p className="font-medium">Answer two questions: where is each carton, and does it look damaged?</p>
           <ul className="list-disc pl-5 text-sm text-zinc-600 dark:text-zinc-400">
-            <li>Learns carton outlines from thousands of labelled warehouse photos.</li>
-            <li>Runs in the phone&apos;s browser, so photos don&apos;t need to be sent anywhere to be checked.</li>
-            <li>A second small model will score visible damage later.</li>
+            <li>The first learns carton outlines from thousands of labelled warehouse photos.</li>
+            <li>
+              The second looks at each case the first one found and scores visible damage from 0 to 1, with a heatmap of
+              where it sees it. It is the least certain check, so a person makes the final call.
+            </li>
+            <li>Both run in the phone&apos;s browser, so photos don&apos;t need to be sent anywhere to be checked.</li>
           </ul>
         </div>
         <div className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-5 dark:border-zinc-800">

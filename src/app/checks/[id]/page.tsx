@@ -3,14 +3,22 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { LocalTime } from "@/components/local-time";
-import { VerdictBadge } from "@/components/verdict";
+import { CheckBadge, VerdictBadge } from "@/components/verdict";
 import { KIND_LABEL } from "@/lib/format";
 import { getSignedIn } from "@/lib/backend/server";
 import type { CheckRow } from "@/lib/checks/saved";
 import { FINDING_LABELS } from "@/lib/results/judge";
+import type { Verdict } from "@/lib/results/types";
 import { deleteCheck } from "./actions";
 
 export const metadata: Metadata = { title: "Saved check" };
+
+/** A saved check's own result, if it was saved with one (checks saved before the damage check have none). */
+function checkVerdict(checks: unknown, name: string): Verdict | null | undefined {
+  if (!checks || typeof checks !== "object" || !(name in checks)) return undefined;
+  const v = (checks as Record<string, unknown>)[name];
+  return v === "pass" || v === "review" || v === "fail" ? v : null;
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -45,10 +53,12 @@ async function Detail({ params }: { params: PageProps<"/checks/[id]">["params"] 
   const r = data as CheckRow | null;
   if (!r) notFound();
   const d = r.details as Record<string, unknown>;
-  const notes = [d.note, d.orientationNote].filter((n): n is string => typeof n === "string" && n.length > 0);
+  const notes = [d.note, d.orientationNote, d.damageNote].filter((n): n is string => typeof n === "string" && n.length > 0);
   const size = d.measurement as { lengthMm: number; widthMm: number; resolutionMm: number } | null | undefined;
   const markers = Array.isArray(d.markers) ? (d.markers as number[]) : [];
   const caption = "text-xs font-medium uppercase tracking-wide text-zinc-500";
+  const alignment = checkVerdict(d.checks, "alignment");
+  const damage = checkVerdict(d.checks, "damage");
 
   return (
     <>
@@ -90,6 +100,12 @@ async function Detail({ params }: { params: PageProps<"/checks/[id]">["params"] 
 
       <section className="flex flex-col gap-2">
         <h2 className="text-lg font-semibold">Result</h2>
+        {(alignment !== undefined || damage !== undefined) && (
+          <p className="flex flex-wrap gap-2" aria-label="Checks">
+            {alignment !== undefined && <CheckBadge name="Alignment" verdict={alignment} />}
+            {damage !== undefined && <CheckBadge name="Damage" verdict={damage} />}
+          </p>
+        )}
         <p>{r.summary}</p>
         {r.findings.length > 0 && (
           <ul className="ml-5 list-disc text-sm">

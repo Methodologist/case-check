@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { INPUT_SIZE } from "@/lib/vision/carton-seg";
+import { heatAt } from "@/lib/vision/damage";
+import { LIMITS } from "@/lib/results/judge";
 import type { Verdict } from "@/lib/results/types";
 import { IGNORED_TEXT } from "@/lib/vision/stack-grid";
 import type { PhotoCheck } from "./capture-client";
@@ -28,17 +30,21 @@ const UNCHECKED: [number, number, number] = [161, 161, 170];
 
 /**
  * The photo with each case the model found shaded, boxed and numbered (1 = most confident), the
- * markers OpenCV found, and, when a case was measured, its measured rectangle and size.
+ * markers OpenCV found, and, when a case was measured, its measured rectangle and size. Cases the
+ * damage check flagged get a heatmap of where the model sees damage, a dashed box and their score.
  */
 export function CartonOverlay({
   url,
   check,
   label,
   onDrawn,
+  showHeat = true,
 }: {
   url: string;
   check: PhotoCheck;
   label: string;
+  /** Draw the damage heatmap on flagged cases (the dashed box and score stay either way). */
+  showHeat?: boolean;
   /** Called with the canvas once it is drawn (the camera page saves it with the photo). */
   onDrawn?: (canvas: HTMLCanvasElement) => void;
 }) {
@@ -47,7 +53,7 @@ export function CartonOverlay({
   useEffect(() => {
     onDrawnRef.current = onDrawn;
   });
-  const { result, markers, measurement, orientation, ignored } = check;
+  const { result, markers, measurement, orientation, ignored, damage } = check;
 
   useEffect(() => {
     const img = new Image();
@@ -81,6 +87,28 @@ export function CartonOverlay({
       // The mask grid covers the 640x640 letterboxed input; map that square back onto the photo.
       const { scale, padX, padY } = result.letterbox;
       ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(small, (-padX / scale) * d, (-padY / scale) * d, (INPUT_SIZE / scale) * d, (INPUT_SIZE / scale) * d);
+
+      // Damage: where the model sees it, on the cases it flagged only, inside each case's own mask.
+      // Areas below the review level stay clear; the case's strongest areas are the most opaque.
+      const heat = new ImageData(mw, mh);
+      const review = LIMITS.damageScore.review;
+      result.cartons.forEach((c, i) => {
+        const v = damage?.cases[i];
+        if (!showHeat || !c.damage || !v || v === "pass") return;
+        const [r, g, b] = VERDICT_RGB[v];
+        for (let y = 0; y < mh; y++) {
+          for (let x = 0; x < mw; x++) {
+            const p = y * mw + x;
+            if (!c.mask[p]) continue;
+            const ix = ((x + 0.5) * INPUT_SIZE) / mw;
+            const iy = ((y + 0.5) * INPUT_SIZE) / mh;
+            const a = heatAt(c.damage, { x: (ix - padX) / scale, y: (iy - padY) / scale }, review);
+            if (a > 0) heat.data.set([r, g, b, Math.round(25 + a * a * 205)], p * 4);
+          }
+        }
+      });
+      small.getContext("2d")?.putImageData(heat, 0, 0);
       ctx.drawImage(small, (-padX / scale) * d, (-padY / scale) * d, (INPUT_SIZE / scale) * d, (INPUT_SIZE / scale) * d);
 
       const line = Math.max(2, Math.round(canvas.width / 400));
@@ -182,6 +210,27 @@ export function CartonOverlay({
         tag(`${i + 1}  ${Math.round(c.score * 100)}%`, x1, y1 - fontPx - line * 4, `rgb(${r} ${g} ${b})`, "#000");
       });
 
+      // Damage flags: a dashed box (alignment uses solid lines) and the score, at the case's top left.
+      // Where outlines overlap, a score that would land on another is left off (the list has them all).
+      const damageTags: { left: number; top: number; right: number; bottom: number }[] = [];
+      result.cartons.forEach((c, i) => {
+        const v = damage?.cases[i];
+        if (!c.damage || !v || v === "pass") return;
+        const [r, g, b] = VERDICT_RGB[v];
+        const [x1, y1, x2, y2] = c.box.map((n) => n * d);
+        ctx.setLineDash([line * 4, line * 2]);
+        for (const [colour, width] of [["#000", line * 2.5], [`rgb(${r} ${g} ${b})`, line]] as const) {
+          ctx.strokeStyle = colour;
+          ctx.lineWidth = width;
+          ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        }
+        ctx.setLineDash([]);
+        const text = `Damage ${c.damage.score.toFixed(2)}`;
+        const at = { left: x1 + line * 2, top: y1 + line * 2, right: x1 + line * 6 + ctx.measureText(text).width, bottom: y1 + line * 6 + fontPx };
+        if (damageTags.some((t) => at.left < t.right && t.left < at.right && at.top < t.bottom && t.top < at.bottom)) return;
+        damageTags.push(tag(text, at.left, at.top, `rgb(${r} ${g} ${b})`, v === "fail" ? "#fff" : "#000"));
+      });
+
       // Outlines left out of the load (stack photos): grey and dashed, with the reason, so it is
       // plain what was ignored and why.
       // Neighbouring ignored outlines (a pallet's deck in pieces) share one label, not a pile of them.
@@ -235,17 +284,18 @@ export function CartonOverlay({
     return () => {
       cancelled = true;
     };
-  }, [url, result, markers, measurement, orientation, ignored]);
+  }, [url, result, markers, measurement, orientation, ignored, damage, showHeat]);
 
   const n = result.cartons.length;
   const size = measurement ? `, measured ${Math.round(measurement.lengthMm)} by ${Math.round(measurement.widthMm)} mm` : "";
   const placed = orientation ? `. ${orientation.summary}` : "";
+  const damaged = damage ? `. ${damage.summary}` : "";
   const left = ignored.length ? `. ${ignored.length} outline${ignored.length === 1 ? "" : "s"} ignored as not part of the load` : "";
   return (
     <canvas
       ref={canvasRef}
       role="img"
-      aria-label={`${label}: ${n === 0 ? "no cases found" : `${n} case${n === 1 ? "" : "s"} outlined`}${size}${placed}${left}`}
+      aria-label={`${label}: ${n === 0 ? "no cases found" : `${n} case${n === 1 ? "" : "s"} outlined`}${size}${placed}${damaged}${left}`}
       className="h-auto w-full rounded-md bg-zinc-100 dark:bg-zinc-900"
     />
   );

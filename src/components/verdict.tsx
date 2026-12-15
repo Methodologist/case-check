@@ -22,6 +22,29 @@ export function VerdictBadge({ verdict, size = "md" }: { verdict: Verdict; size?
   );
 }
 
+/**
+ * One check's result as a pill, e.g. "Damage ! Review". `verdict` null means the check didn't run
+ * (shown grey with "Not run", never as a pass).
+ */
+export function CheckBadge({ name, verdict, title }: { name: string; verdict: Verdict | null; title?: string }) {
+  const s = verdict ? STYLE[verdict] : null;
+  return (
+    <span
+      title={title}
+      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-300 px-2.5 py-0.5 text-xs font-medium dark:border-zinc-700"
+    >
+      <span className="text-zinc-600 dark:text-zinc-400">{name}</span>
+      <span
+        aria-hidden
+        className={`inline-flex size-4 items-center justify-center rounded-full text-[10px] font-bold ${s ? s.dot : "bg-zinc-400 text-white dark:bg-zinc-600"}`}
+      >
+        {s ? s.icon : "–"}
+      </span>
+      {s ? s.label : "Not run"}
+    </span>
+  );
+}
+
 /** Just the coloured icon, for lists where the word would repeat; screen readers still hear it. */
 export function VerdictIcon({ verdict }: { verdict: Verdict }) {
   const s = STYLE[verdict];

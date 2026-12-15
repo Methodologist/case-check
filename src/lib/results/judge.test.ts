@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { combine, judgeCase, judgeLayer, judgePallet, LIMITS, overLimit } from "./judge";
+import { combine, damageFinding, judgeCase, judgeDamage, judgeLayer, judgePallet, LIMITS, overLimit } from "./judge";
 import { interlockedTen, layerPattern } from "./patterns";
 import { SAMPLE_SKU } from "./sample";
 import type { CaseMeasurements, SlotMeasurement } from "./types";
@@ -123,5 +123,24 @@ describe("overLimit", () => {
   it("never describes a flagged value as equal to its limit", () => {
     const detail = judgeCase({ ...good, bulgeMm: 4.3 }, SAMPLE_SKU)[0].detail;
     expect(detail).toBe("Top bulges 4.3 mm (limit 4 mm)");
+  });
+});
+
+describe("damage check", () => {
+  it("passes below the review level, asks for a look above it, rejects above the fail level", () => {
+    expect(judgeDamage(0.1)).toBe("pass");
+    expect(judgeDamage(LIMITS.damageScore.review)).toBe("pass");
+    expect(judgeDamage(0.5)).toBe("review");
+    expect(judgeDamage(0.9)).toBe("fail");
+  });
+
+  it("names the case and states the score against the limits", () => {
+    expect(damageFinding(0.2, "Case 1")).toBeNull();
+    expect(damageFinding(0.72, "Case 3")).toEqual({
+      code: "damage",
+      verdict: "fail",
+      detail: "Case 3: damage model score 0.72 (review above 0.35, reject above 0.6)",
+    });
+    expect(damageFinding(0.4)?.detail).toBe("Damage model score 0.40 (review above 0.35, reject above 0.6)");
   });
 });

@@ -171,6 +171,8 @@ export function joinCartons(a: Carton, b: Carton): Carton {
           }
         : null,
     frontEdge: big.frontEdge,
+    // The worse of the two pieces: damage on either half is damage on the case.
+    damage: !a.damage ? b.damage : !b.damage ? a.damage : a.damage.score >= b.damage.score ? a.damage : b.damage,
   };
 }
 

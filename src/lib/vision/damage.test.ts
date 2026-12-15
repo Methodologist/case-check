@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { bigEnough, type CartonDamage, DAMAGE_INPUT, damageAt, damageCrop, fitCrop, heatAt, sigmoid } from "./damage";
+
+describe("damageCrop", () => {
+  it("adds an 8% margin round the box", () => {
+    expect(damageCrop([100, 200, 300, 300], 1000, 1000)).toEqual({ x: 84, y: 192, w: 232, h: 116 });
+  });
+
+  it("stays inside the photo", () => {
+    expect(damageCrop([0, 10, 500, 400], 510, 405)).toEqual({ x: 0, y: 0, w: 510, h: 405 });
+  });
+
+  it("skips cases too small in the photo to judge", () => {
+    expect(bigEnough(damageCrop([0, 0, 40, 200], 1000, 1000))).toBe(false);
+    expect(bigEnough(damageCrop([0, 0, 80, 200], 1000, 1000))).toBe(true);
+  });
+});
+
+describe("fitCrop", () => {
+  it("fits the long side and centres the short one", () => {
+    expect(fitCrop({ x: 0, y: 0, w: 448, h: 224 })).toEqual({ scale: 0.5, padX: 0, padY: 56, width: 224, height: 112 });
+  });
+});
+
+describe("damageAt", () => {
+  // A 2x2 heatmap over a 448 x 448 crop at (100, 100): damage in the top-left quarter only.
+  const d: CartonDamage = {
+    score: 0.5,
+    cam: Float32Array.from([4, -4, -4, -4]),
+    camSize: 2,
+    crop: { x: 100, y: 100, w: 448, h: 448 },
+    fit: { scale: DAMAGE_INPUT / 448, padX: 0, padY: 0 },
+  };
+
+  it("reads each cell at its centre", () => {
+    expect(damageAt(d, { x: 100 + 112, y: 100 + 112 })).toBeCloseTo(sigmoid(4));
+    expect(damageAt(d, { x: 100 + 336, y: 100 + 336 })).toBeCloseTo(sigmoid(-4));
+  });
+
+  it("blends smoothly between cells", () => {
+    expect(damageAt(d, { x: 100 + 224, y: 100 + 112 })).toBeCloseTo(0.5);
+  });
+
+  it("reads nothing outside the crop", () => {
+    expect(damageAt(d, { x: 50, y: 50 })).toBe(0);
+  });
+});
+
+describe("damage model file", () => {
+  it("is the one the build copies into public/", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { DAMAGE_MODEL_NAME } = await import("./carton-model");
+    expect(readFileSync("scripts/copy-model-assets.mjs", "utf8")).toContain(`const DAMAGE_MODEL = "${DAMAGE_MODEL_NAME}";`);
+  });
+});
+
+describe("heatAt", () => {
+  const sure: CartonDamage = {
+    score: 1,
+    cam: Float32Array.from([12, 6, 6, -3]),
+    camSize: 2,
+    crop: { x: 0, y: 0, w: 224, h: 224 },
+    fit: { scale: 1, padX: 0, padY: 0 },
+  };
+
+  it("shows the case's strongest area most, even when the whole case reads damaged", () => {
+    expect(heatAt(sure, { x: 56, y: 56 }, 0.35)).toBeCloseTo(1);
+    expect(heatAt(sure, { x: 168, y: 56 }, 0.35)).toBeCloseTo(0.6);
+  });
+
+  it("leaves areas under the review level clear", () => {
+    expect(heatAt(sure, { x: 168, y: 168 }, 0.35)).toBe(0);
+  });
+});

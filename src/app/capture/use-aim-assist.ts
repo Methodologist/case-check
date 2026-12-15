@@ -45,7 +45,7 @@ export function useAimAssist(videoRef: RefObject<HTMLVideoElement | null>, activ
           const video = videoRef.current;
           const frame = video ? await grabFrame(video) : null;
           if (frame) {
-            const r = await detectCartons(frame.bitmap);
+            const r = await detectCartons(frame.bitmap, { damage: false });
             cases = r.cartons.map((c) => c.box.map((v) => v / frame.f) as Box);
             fills = r.cartons.map((c) => outlineFill(c.outline));
           }

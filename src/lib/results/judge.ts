@@ -73,6 +73,21 @@ function check(
   out.push({ code, verdict: v, detail: describe(limitValue), ...(slot ? { slot } : {}) });
 }
 
+/** The damage check on one case: pass, a look, or rejected, from the damage model's 0-1 score. */
+export function judgeDamage(score: number): Verdict {
+  return level(score, LIMITS.damageScore);
+}
+
+/** The damage finding for one case, or null if it passed. `who` names the case, e.g. "Case 3". */
+export function damageFinding(score: number, who?: string): Finding | null {
+  const v = judgeDamage(score);
+  if (v === "pass") return null;
+  const L = LIMITS.damageScore;
+  const shown = overLimit(score, v === "fail" ? L.fail : L.review, 2);
+  const text = `amage model score ${shown} (review above ${L.review}, reject above ${L.fail})`;
+  return { code: "damage", verdict: v, detail: who ? `${who}: d${text}` : `D${text}` };
+}
+
 export function judgeCase(m: CaseMeasurements, sku: Sku): Finding[] {
   const out: Finding[] = [];
   const L = LIMITS;
@@ -88,8 +103,8 @@ export function judgeCase(m: CaseMeasurements, sku: Sku): Finding[] {
   check(out, "size_mismatch", sizeError, L.sizeMm, (lim) =>
     `Measured ${round(m.lengthMm)} × ${round(m.widthMm)} mm, expected ${sku.lengthMm} × ${sku.widthMm} (${overLimit(sizeError, lim)} mm off, limit ±${lim} mm)`);
 
-  check(out, "damage", m.damageScore, L.damageScore, (lim) =>
-    `Damage model score ${overLimit(m.damageScore, lim, 2)} (review above ${L.damageScore.review}, reject above ${L.damageScore.fail})`);
+  const damage = damageFinding(m.damageScore);
+  if (damage) out.push(damage);
 
   if (m.labelSide === null) {
     out.push({ code: "label_missing", verdict: "fail", detail: "No label found" });

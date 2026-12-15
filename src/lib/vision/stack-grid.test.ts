@@ -123,6 +123,7 @@ describe("applyStackGrid", () => {
     edge: null,
     faces: { left: box[0], right: box[2], crease: null, side: null, front },
     frontEdge: null,
+    damage: null,
   });
   const result = (cartons: Carton[]): CartonResult => ({
     model: "test",
@@ -132,6 +133,7 @@ describe("applyStackGrid", () => {
     maskSize: { width: 2, height: 2 },
     cartons,
     ms: 1,
+    damage: { status: "skipped" },
   });
 
   it("drops what is below the load and joins split cases, keeping the numbering order", () => {

@@ -1,0 +1,22 @@
+# Photos left out of the damage model's training data (prepare_damage.py --exclude).
+# Found by training once and reviewing the photos the model most disagreed with (2026-12-14).
+# Only clear cases are listed: subtle but real damage stays in, because that is what the model must learn.
+#
+# Packages set, labelled damaged but not damaged:
+train/damaged/packagingboxesthataredamaged212_jpeg.rf.64dc34d83f55d710343dfbd98de98541.jpg
+train/damaged/packagingboxesthataredamaged77_webp.rf.9367aa70bf582d5cd2eddffd698c49f2.jpg
+train/damaged/packagingboxeswithdamagesanddents11_jpeg.rf.2c777cbc0152109e62bc55fcde536b5a.jpg
+train/damaged/packagingboxesthataredamaged82_jpeg.rf.bb9bff723c2b8b306c4723c474669637.jpg
+train/damaged/packagingboxesthataredamaged252_jpeg.rf.1a6fd4bc1df967e3dbacb64e9181e76d.jpg
+valid/damaged/damagedfoodpackagingbox143_jpeg.rf.1337df78330105aae1cf98b01728dd3f.jpg
+#
+# Packages set, not a shipping case (toy, egg carton, container, product box, flat pieces, drawings):
+test/damaged/damagedfoodpackagingbox47_png.rf.d5f2bf4af9cc2cf86c52fdadddef835e.jpg
+train/damaged/damagedfoodpackagingbox148_jpeg.rf.ab022ebe7ad0fc3da4d7f677f53b027e.jpg
+train/damaged/packagingboxeswithdamagesanddents80_jpeg.rf.d3bfe4482927e21d7f05b1a33d7e8c38.jpg
+train/damaged/damagedfoodpackagingbox162_webp.rf.540f05247bc9452d30502a64275ddeac.jpg
+train/damaged/packagingboxeswithdamagesanddents14_jpeg.rf.a8f1ad2024d2683d64385eab1a268489.jpg
+train/damaged/packagingboxesthataredamaged29_jpeg.rf.17d5783a303140a52421392c5e62f094.jpg
+train/damaged/packagingboxesthataredamaged151_jpeg.rf.e22197509c13add1446650add9460275.jpg
+valid/intact/fooditemboxes119_webp.rf.7ef1913e207cdde98735832a40c02a37.jpg
+train/intact/packagingboxes187_jpeg.rf.e1930b9645179e750fbc3c1176256cd8.jpg

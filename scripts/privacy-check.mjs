@@ -44,6 +44,12 @@ const files = [
 ];
 
 const problems = [];
+// Secrets files never belong in the repo, even if .gitignore is changed or a file is force-added.
+// An example file with placeholder values (.env.example) is allowed.
+const secretsFile = /(^|\/)\.env(\.(?!example$)[^/]+)?$/i;
+for (const file of files) {
+  if (secretsFile.test(file)) problems.push(`${file}: secrets file (.env) would be published`);
+}
 for (const file of files) {
   if (!existsSync(file)) continue;
   const buffer = readFileSync(file);

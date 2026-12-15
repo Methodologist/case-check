@@ -22,7 +22,8 @@ the line's quality can be reviewed afterwards.
    - visible damage, from a small trained model (the least reliable part, marked experimental)
 2. **Each layer from above** (a few boxes on a sheet with printed corner markers): every case in its planned
    slot, not rotated or shifted, no gaps, nothing overhanging the pallet edge.
-3. **The finished pallet** (simulated): outer labels facing out, no lean, no shifted layer.
+3. **The finished pallet** (a photo of each side): cases lined up in rows, none turned or sticking out, no
+   shifted layer; later, outer labels facing out.
 
 Every result is stored with its photo, reason and time. Because the pallet pattern and stacking order are
 known, the results build a **per-pallet map**: which case went where, and whether it passed.
@@ -63,15 +64,21 @@ known, the results build a **per-pallet map**: which case went where, and whethe
 - [x] Project setup, tests and CI
 - [x] Millimetre scale from a marker, with a tilt warning (`src/lib/scale.ts`)
 - [x] Pass/fail rules for cases, layers and pallets, with the interlocked pallet pattern (`src/lib/results/`)
-- [x] Line data dashboard, result pages and per-pallet map, on generated sample data
-- [x] Camera page: take photos with the live camera or the phone's camera app (no checks yet)
+- [x] Camera page: take photos with the live camera or the phone's camera app
 - [x] Carton model training pipeline, checked end to end on the GPU (`training/`)
-- [ ] Train the carton model on SCD, then fine-tune on our own overhead photos
-- [ ] Camera page: find the marker and measure the top of a box
-- [ ] Tape, bulge and label checks, with every result saved to the backend
-- [ ] Layer check from above
-- [ ] Simulated finished-pallet check
-- [ ] An assistant that answers questions such as "how did the line run last night?" from the saved results
+- [x] Carton model trained on SCD: 0.976 mask mAP50 on SCD's test set, running in the browser
+- [x] Camera page: find the marker and measure the top of a box
+- [x] Layer check from above: each case matched to its planned slot for shift, turn, overhang and gaps
+- [x] Pallet side check: rows of case fronts, gaps, turned end cases, and a grid fit that leaves out the
+      pallet, the floor and boxes not resting on the load (`src/lib/vision/stack-grid.ts`)
+- [x] Every check saved with its photo, behind sign-in; the dashboard totals real saved checks only
+- [x] Read-only assistant tools and an MCP server (`/api/mcp`), on generated sample data for now
+- [x] **Damage check**: a small second model judges each case the carton model finds, shown as its own
+      badge next to alignment, with a heatmap on flagged cases (below; experimental until scored on our photos)
+- [ ] Tape, bulge and label checks
+- [ ] Fine-tune the carton model on our own photos, and score the checks on 20 to 30 of them
+- [ ] Assistant on the real saved checks, once it has sign-in
+- [ ] Per-pallet map: which case went where, and whether it passed
 
 ## Development
 
@@ -85,9 +92,9 @@ npm run lint
 npm run privacy    # blocks publishing private details; run before every push
 ```
 
-Until the backend is connected, the dashboard shows **sample data**: one simulated night shift of three
-pallets, generated with a fixed seed (`src/lib/results/sample.ts`) and judged by the same rules as real
-checks. It is labelled as sample data on every page.
+The dashboard shows only real checks saved from the camera page; sign in to see yours. The assistant tools
+still answer from **sample data**: one simulated night shift of three pallets, generated with a fixed seed
+(`src/lib/results/sample.ts`) and judged by the same rules as real checks.
 
 The live camera needs a secure page: `localhost` on the computer, or the deployed `https` site on a phone.
 Over plain `http` on the local network, use the "Use the camera app" button instead.
@@ -120,6 +127,70 @@ Stacked Carton Dataset for Detection and Segmentation*, Sensors 2022), licensed
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): non-commercial use only. Its
 photos are mostly side-on, so the model is then fine-tuned on overhead photos of our own boxes. Starting
 weights are Ultralytics YOLO26 (AGPL-3.0). The trained model is for non-commercial use.
+
+## Damage model
+
+Damage comes in too many shapes for rules, so it gets a second, small model. It never looks at the whole
+photo: the carton model already outlines each case, and the damage model judges one case at a time.
+
+**In the app.** Every checked photo shows two badges, one per check: **Alignment** (how each case sits
+against its neighbours or the layer plan) and **Damage**. A badge reads "Not run" when its check couldn't
+run, never "Pass". The damage model runs in the same browser worker as the carton model, right after it,
+on crops from the full-size photo (`src/lib/vision/damage.ts`, `carton.worker.ts`); the live aiming view
+skips it to stay fast. Flagged cases get a dashed box, their score and the heatmap; saved checks keep
+both results. If the model file isn't on the server, the carton checks still run and the page says so.
+
+1. **Crop each case** from its outline, with a little margin, resized to 224 px. Cases smaller than about
+   64 px across are skipped and reported as "too small to check damage" rather than guessed.
+2. **Classify the crop** as damaged or intact with a small CNN (MobileNetV3 or ResNet-18, chosen by test
+   score and phone speed), fine-tuned on the local GPU. A training run takes roughly 15 to 30 minutes on a
+   GTX 1070.
+3. **Show where it looked.** The exported ONNX model also returns a class activation map, so the phone can
+   draw a heatmap without gradients. The heatmap is clipped to the case's outline and drawn on the same
+   photo as the other marks, only for cases over the review limit, with a toggle to hide it.
+4. **Judge with named limits**, tuned to miss as little damage as possible: a damage score over 0.35 asks
+   for review and over 0.6 fails the case. A false alarm costs a person a glance; a missed crushed case
+   costs a pallet.
+
+**Training data.**
+
+| Source | Use | Licence |
+|---|---|---|
+| [Damaged vs good packages](https://universe.roboflow.com/aadhavs-first-workspace/damaged-vs-good-packages) (581 photos), already used by the first project | damaged and intact, less 15 wrong or off-topic photos listed in `training/damage-exclude.txt` | CC BY 4.0 |
+| [BoxCondition](https://universe.roboflow.com/robot-arm-xlohb/boxcondition), version 2 (3,972 photos, about 1,130 before Roboflow's augmented copies) | damaged and undamaged packages | CC BY 4.0 |
+| [Damaged_Boxes](https://universe.roboflow.com/damages-shoeg/damaged_boxes-3oeks), version 3 | cases marked tear or buckled (damaged) and "well" (intact) | CC BY 4.0 |
+| [damaged_box](https://universe.roboflow.com/bekarys0504-gmail-com/damaged_box), version 4 | damaged and non-damaged cases | CC BY 4.0 |
+| [Damage_Box_Detection](https://universe.roboflow.com/boxproject/damage_box_detection), version 1 | damage and intact cases | CC BY 4.0 |
+| SCD (above) | intact crops from real stacked-carton scenes, which look like our photos | CC BY-NC-SA 4.0 |
+| Our own phone photos | **the test set**, plus training data over time | ours |
+
+Each licence is read from Roboflow's API when a set is downloaded, and anything other than CC BY 4.0 is
+refused. Sets that only outline the damaged *area* (a tear or a leak) rather than the whole case are not used.
+
+```bash
+.venv-train/Scripts/python -I training/prepare_damage.py \
+    --roboflow robot-arm-xlohb/boxcondition/2 --roboflow damages-shoeg/damaged_boxes-3oeks/3 \
+    --roboflow bekarys0504-gmail-com/damaged_box/4 --roboflow boxproject/damage_box_detection/1 \
+    --label well=intact --label buckled=damaged --label open=skip --label boxes=skip \
+    --exclude training/damage-exclude.txt
+.venv-train/Scripts/python -I training/train_damage.py --arch mobilenet_v3_large   # or resnet18
+```
+
+Downloads need Roboflow's **private** API key (Settings > API Keys) in `training/.env` as
+`ROBOFLOW_API_KEY=...`; the publishable `rf_` key is refused. That file is git-ignored, and the privacy
+check blocks any `.env` file from being committed.
+
+- Sets without a licence, or for academic use only, are not used.
+- Near-duplicate images are removed across all sources before splitting, so the same picture can't be in
+  both training and test.
+- **The score that counts is on our own photos.** Public sets are mostly single parcels, often from the
+  web; a model can score well on them and still miss damage on a stacked case.
+- No images go in this repository: a script downloads each set into `data/`, and the sources are credited
+  here. The download key is read from the git-ignored `training/.env`.
+
+**Limits.** One photo sees one side, so damage on a hidden face is missed. Dents that don't change the
+outline or the shading, and wet or stained cardboard, are the hardest cases. The damage check stays marked
+experimental until it has been scored on our own photos.
 
 ## Related
 

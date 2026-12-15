@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LIMITS, overLimit } from "@/lib/results/judge";
+import { damageFinding, judgeDamage, LIMITS, overLimit } from "@/lib/results/judge";
 import { layerPattern, PATTERNS } from "@/lib/results/patterns";
-import type { CheckKind, Finding, Verdict } from "@/lib/results/types";
+import type { Area, CheckKind, Finding, Verdict } from "@/lib/results/types";
 import type { Point } from "@/lib/scale";
 import { assessAim, stepAutoCapture, type AutoCaptureState, type SeenMarker } from "@/lib/vision/aim";
 import { detectCartons, loadCartonModel, ModelMissingError, type CartonResult } from "@/lib/vision/carton-model";
@@ -20,6 +20,7 @@ import { CartonOverlay } from "./carton-overlay";
 import { canvasJpeg, shrinkJpeg, toSavedInput } from "./save";
 import { useAimAssist } from "./use-aim-assist";
 import { SAVED_PHOTO_SIDE } from "@/lib/checks/saved";
+import { CheckBadge } from "@/components/verdict";
 
 const MODES: { kind: CheckKind; label: string; hint: string }[] = [
   { kind: "case", label: "One case", hint: "Top of the case, straight down, with marker 0 lying flat on it." },
@@ -53,6 +54,19 @@ export interface PhotoCheck {
   orientationNote: string | null;
   /** Outlines left out because they aren't part of the load (stack photos): drawn grey, never judged. */
   ignored: { box: Box; reason: IgnoredReason }[];
+  /** The second check on each case: does it look damaged. */
+  damage: DamageCheck | null;
+  /** Why the damage check didn't run. */
+  damageNote: string | null;
+}
+
+export interface DamageCheck {
+  /** null when no case was big enough in the photo to check. */
+  verdict: Verdict | null;
+  summary: string;
+  findings: Finding[];
+  /** Per case (index into result.cartons): its verdict, or null if it was too small to check. */
+  cases: (Verdict | null)[];
 }
 
 /** One case highlighted on the photo. */
@@ -117,6 +131,8 @@ type SaveState = { status: "idle" } | { status: "saving" } | { status: "saved"; 
 type SessionState = { backend: boolean; signedIn: boolean } | null;
 
 type ModelState = "loading" | "ready" | "missing" | "error";
+/** Known once the first photo is checked: the damage model loads alongside the carton model. */
+type DamageModelState = "unknown" | "ready" | "missing" | "error";
 
 function checkError(e: unknown): string {
   if (e instanceof ModelMissingError) return e.message;
@@ -158,7 +174,20 @@ function buildCheck(
     orientation.summary += gridNote(grid.ignored.map((g) => g.reason), grid.joined.map((i) => i + 1));
   }
   const ignored = grid?.ignored ?? [];
-  const base = { result, markers, sharpness, markerMm, measured: -1, measurement: null, orientation, orientationNote, ignored };
+  const { damage, damageNote } = checkDamage(result, orientation);
+  const base = {
+    result,
+    markers,
+    sharpness,
+    markerMm,
+    measured: -1,
+    measurement: null,
+    orientation,
+    orientationNote,
+    ignored,
+    damage,
+    damageNote,
+  };
   if (kind !== "case") return { ...base, note: null };
   if (cvError) return { ...base, note: `Marker check unavailable (${cvError}), so the size can't be measured.` };
   const marker = markers.find((m) => m.id === 0) ?? markers[0];
@@ -185,6 +214,57 @@ function buildCheck(
       ? `The marker looks tilted (${measurement.skew.toFixed(2)}): the photo wasn't straight down, so the size may be off by several percent.`
       : null;
   return { ...base, measured, measurement, note };
+}
+
+/** A box in photo pixels as fractions of the photo, for highlighting on saved pages. */
+function areaOf(box: Box, result: CartonResult): Area {
+  return {
+    x: box[0] / result.width,
+    y: box[1] / result.height,
+    w: (box[2] - box[0]) / result.width,
+    h: (box[3] - box[1]) / result.height,
+  };
+}
+
+/** The slot a case was matched to in a layer check, if any. */
+function slotOf(index: number, orientation: Orientation | null): number | null {
+  if (orientation?.basis !== "layer") return null;
+  const m = orientation.marks.find((k) => k.index === index)?.text.match(/^Slot (\d+)/);
+  return m ? Number(m[1]) : null;
+}
+
+/** The damage model's score on each case, judged against the damage limits. */
+function checkDamage(result: CartonResult, orientation: Orientation | null): { damage: DamageCheck | null; damageNote: string | null } {
+  const run = result.damage;
+  const n = result.cartons.length;
+  if (n === 0 || run.status === "skipped") return { damage: null, damageNote: null };
+  if (run.status === "missing") return { damage: null, damageNote: "The damage model isn't on this server, so damage wasn't checked." };
+  if (run.status === "error") return { damage: null, damageNote: `The damage check failed: ${run.message}` };
+  const findings: Finding[] = [];
+  const flagged: string[] = [];
+  const cases = result.cartons.map((c, i) => {
+    if (!c.damage) return null;
+    const slot = slotOf(i, orientation);
+    const who = slot ? `Case in slot ${slot}` : `Case ${i + 1}`;
+    const f = damageFinding(c.damage.score, who);
+    if (f) {
+      findings.push({ ...f, area: areaOf(c.box, result), ...(slot ? { slot } : {}) });
+      flagged.push(slot ? `slot ${slot}` : String(i + 1));
+    }
+    return judgeDamage(c.damage.score);
+  });
+  const judged = cases.filter((v): v is Verdict => v !== null);
+  const small = n - judged.length;
+  const smallText = small ? `${plural(small, "case")} too small in the photo to check; move closer so each case fills more of it` : "";
+  if (!judged.length) return { damage: { verdict: null, summary: `Damage: not checked, ${smallText}`, findings, cases }, damageNote: null };
+  // As with alignment, a case the check couldn't look at is never a pass.
+  let verdict = worst(judged);
+  if (small && verdict === "pass") verdict = "review";
+  const summary =
+    `Damage: ${plural(judged.length, "case")} checked` +
+    (flagged.length ? `; ${flagged.length} may be damaged (${flagged.join(", ")})` : ", none look damaged") +
+    (small ? `. ${smallText}` : "");
+  return { damage: { verdict, summary, findings, cases }, damageNote: null };
 }
 
 /** What the grid left out or joined, for the summary: "" when it changed nothing. */
@@ -396,6 +476,7 @@ export function CaptureClient() {
   const [camera, setCamera] = useState<CameraState>({ status: "off" });
   const [shots, setShots] = useState<Shot[]>([]);
   const [model, setModel] = useState<ModelState>("loading");
+  const [damageModel, setDamageModel] = useState<DamageModelState>("unknown");
   const [markerMm, setMarkerMm] = useState(DEFAULT_MARKER_MM);
   const [autoCapture, setAutoCapture] = useState(false);
   const [layerNo, setLayerNo] = useState(1);
@@ -507,6 +588,8 @@ export function CaptureClient() {
         : buildCheck(shotKind, result, [], null, shotMarkerMm, cv.message, shotLayer);
       updateCheck(id, { status: "done", check });
       setModel("ready");
+      const run = result.damage.status;
+      if (run !== "skipped") setDamageModel(run === "ran" ? "ready" : run);
     } catch (e) {
       updateCheck(id, { status: "error", message: checkError(e) });
       if (e instanceof ModelMissingError) setModel("missing");
@@ -701,7 +784,7 @@ export function CaptureClient() {
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-lg font-semibold">Checked photos</h2>
-          <ModelStatus state={model} />
+          <ModelStatus state={model} damage={damageModel} />
         </div>
         {shots.length === 0 ? (
           <p className="text-sm text-zinc-600 dark:text-zinc-400">None yet. Take or choose a photo of one or more cases.</p>
@@ -729,31 +812,50 @@ export function CaptureClient() {
         )}
         <p className="text-sm text-zinc-500">
           The checks run here on this device. A photo leaves it only when you press &quot;Save check&quot; (signed in), and then
-          only you can see it, under Saved checks. The tape, label and damage checks are not built yet.
+          only you can see it, under Saved checks. Each case gets two checks: alignment (how it sits against its
+          neighbours or the layer plan) and damage (a second model looks for crushed, torn or dented cases). The
+          tape and label checks are not built yet.
         </p>
       </section>
     </div>
   );
 }
 
-function ModelStatus({ state }: { state: ModelState }) {
+function ModelStatus({ state, damage }: { state: ModelState; damage: DamageModelState }) {
   const text = {
     loading: "Loading the carton model…",
     ready: "Carton model ready",
     missing: "Carton model not available on this server",
     error: "Carton model failed to load",
   }[state];
+  const damageText = { unknown: "", ready: "damage model ready", missing: "damage model not on this server", error: "damage model failed to load" }[
+    damage
+  ];
   const tone =
-    state === "ready" ? "text-emerald-700 dark:text-emerald-400" : state === "loading" ? "text-zinc-500" : "text-amber-700 dark:text-amber-400";
-  return <span className={`text-sm ${tone}`}>{text}</span>;
+    state === "ready" && (damage === "ready" || damage === "unknown")
+      ? "text-emerald-700 dark:text-emerald-400"
+      : state === "loading"
+        ? "text-zinc-500"
+        : "text-amber-700 dark:text-amber-400";
+  return <span className={`text-sm ${tone}`}>{damageText && state === "ready" ? `${text}, ${damageText}` : text}</span>;
 }
 
 /** The photo as taken, next to what the checks found on it (stacked on narrow screens). */
 function ShotView({ shot, label, onDrawn }: { shot: Shot; label: string; onDrawn: (c: HTMLCanvasElement) => void }) {
   const caption = "text-xs font-medium uppercase tracking-wide text-zinc-500";
+  const [heat, setHeat] = useState(true);
+  const flagged = shot.check.status === "done" && !!shot.check.check.damage?.findings.length;
   const found =
     shot.check.status === "done" ? (
-      <CartonOverlay url={shot.url} check={shot.check.check} label={`${label}, what the checks found`} onDrawn={onDrawn} />
+      <>
+        <CartonOverlay url={shot.url} check={shot.check.check} label={`${label}, what the checks found`} onDrawn={onDrawn} showHeat={heat} />
+        {flagged && (
+          <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
+            <input type="checkbox" checked={heat} onChange={(e) => setHeat(e.target.checked)} />
+            Show where the damage model sees damage
+          </label>
+        )}
+      </>
     ) : (
       <div className="flex aspect-[4/3] w-full items-center justify-center rounded-md bg-zinc-100 text-zinc-500 dark:bg-zinc-900">
         {shot.check.status === "checking" ? "Checking…" : "Check failed"}
@@ -779,7 +881,7 @@ function ShotSummary({ shot }: { shot: Shot }) {
   const { check } = shot;
   if (check.status === "checking") return <span className="text-zinc-600 dark:text-zinc-400">Checking…</span>;
   if (check.status === "error") return <span className="text-amber-700 dark:text-amber-400">{check.message}</span>;
-  const { result, measurement, measured, markers, note, orientation, orientationNote } = check.check;
+  const { result, measurement, measured, markers, note, orientation, orientationNote, damage, damageNote } = check.check;
   const n = result.cartons.length;
   return (
     <div className="flex flex-col gap-1 text-zinc-700 dark:text-zinc-300">
@@ -804,22 +906,32 @@ function ShotSummary({ shot }: { shot: Shot }) {
         </span>
       )}
       {note && <span className="text-amber-700 dark:text-amber-400">{note}</span>}
-      {orientation && (
-        <span>
-          <VerdictBadge verdict={orientation.verdict} /> {orientation.summary}
+      {n > 0 && (
+        <span className="flex flex-wrap items-center gap-2" aria-label="Checks">
+          <CheckBadge name="Alignment" verdict={orientation?.verdict ?? null} title={orientation ? undefined : orientationNote ?? "Needs two or more cases in view"} />
+          <CheckBadge name="Damage" verdict={damage?.verdict ?? null} title={damage ? undefined : damageNote ?? undefined} />
         </span>
       )}
-      {orientation && orientation.findings.length > 0 && (
-        <ul className="ml-5 list-disc">
-          {orientation.findings.map((f, i) => (
-            <li key={i} className={f.verdict === "fail" ? "text-red-700 dark:text-red-400" : "text-amber-700 dark:text-amber-400"}>
-              {f.detail}
-            </li>
-          ))}
-        </ul>
-      )}
+      {orientation && <span>{orientation.summary}</span>}
+      {orientation && <FindingList findings={orientation.findings} />}
       {orientationNote && <span className="text-amber-700 dark:text-amber-400">{orientationNote}</span>}
+      {damage && <span>{damage.summary}</span>}
+      {damage && <FindingList findings={damage.findings} />}
+      {damageNote && <span className="text-amber-700 dark:text-amber-400">{damageNote}</span>}
     </div>
+  );
+}
+
+function FindingList({ findings }: { findings: Finding[] }) {
+  if (!findings.length) return null;
+  return (
+    <ul className="ml-5 list-disc">
+      {findings.map((f, i) => (
+        <li key={i} className={f.verdict === "fail" ? "text-red-700 dark:text-red-400" : "text-amber-700 dark:text-amber-400"}>
+          {f.detail}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -854,13 +966,4 @@ function SaveControl({ shot, session, onSave }: { shot: Shot; session: SessionSt
       </button>
     </span>
   );
-}
-
-function VerdictBadge({ verdict }: { verdict: Verdict }) {
-  const style = {
-    pass: "bg-emerald-600 text-white",
-    review: "bg-amber-500 text-black",
-    fail: "bg-red-600 text-white",
-  }[verdict];
-  return <span className={`rounded px-1.5 py-0.5 text-xs font-semibold uppercase ${style}`}>{verdict}</span>;
 }

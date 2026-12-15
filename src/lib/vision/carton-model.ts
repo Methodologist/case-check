@@ -6,14 +6,19 @@
  * Files it needs, served by the site (copied into public/ by scripts/copy-model-assets.mjs, not in git):
  *   /ort/ort-wasm-simd-threaded.wasm   the ONNX Runtime engine
  *   /models/carton-seg-v1.onnx         the trained model
+ *   /models/<DAMAGE_MODEL_NAME>.onnx   the damage model (optional: without it the damage check is skipped)
  */
 import type { Box, Letterbox, Pt } from "./carton-seg";
 import type { EdgeAngle } from "./edge-angle";
+import type { CartonDamage } from "./damage";
 import type { FaceSplit } from "./faces";
 
 export const MODEL_NAME = "carton-seg-v1";
 const MODEL_URL = `/models/${MODEL_NAME}.onnx`;
 const WASM_URL = "/ort/ort-wasm-simd-threaded.wasm";
+/** The second check on each case: does it look damaged (training/train_damage.py). */
+export const DAMAGE_MODEL_NAME = "damage-mobilenet-v3-large";
+const DAMAGE_URL = `/models/${DAMAGE_MODEL_NAME}.onnx`;
 
 export class ModelMissingError extends Error {
   constructor() {
@@ -36,7 +41,17 @@ export interface Carton {
   faces: FaceSplit | null;
   /** Edge angle of the front face alone, if the faces were found. */
   frontEdge: EdgeAngle | null;
+  /** The damage model's verdict; null if the case was too small in the photo, or the model didn't run. */
+  damage: CartonDamage | null;
 }
+
+/** Whether the damage check ran on this photo. */
+export type DamageRun =
+  | { status: "ran"; model: string; ms: number }
+  /** Not asked for (live preview), or no cases to check. */
+  | { status: "skipped" }
+  | { status: "missing" }
+  | { status: "error"; message: string };
 
 export interface CartonResult {
   model: string;
@@ -45,14 +60,26 @@ export interface CartonResult {
   letterbox: Letterbox;
   maskSize: { width: number; height: number };
   cartons: Carton[];
-  /** Time to run the model and decode its output, in milliseconds. */
+  /** Time to run the models and decode their output, in milliseconds. */
   ms: number;
+  damage: DamageRun;
 }
 
 /** Messages to and from the worker. */
 export type WorkerRequest =
-  | { id: number; type: "load"; modelUrl: string; wasmUrl: string }
-  | { id: number; type: "detect"; bitmap: ImageBitmap; minScore: number; model: string; modelUrl: string; wasmUrl: string };
+  | { id: number; type: "load"; modelUrl: string; wasmUrl: string; damageUrl: string }
+  | {
+      id: number;
+      type: "detect";
+      bitmap: ImageBitmap;
+      minScore: number;
+      model: string;
+      modelUrl: string;
+      wasmUrl: string;
+      /** Empty: skip the damage check (live preview frames don't need it). */
+      damageUrl: string;
+      damageModel: string;
+    };
 export type WorkerReply =
   | { id: number; ok: true; result?: CartonResult }
   | { id: number; ok: false; missing: boolean; message: string };
@@ -95,9 +122,12 @@ function call(req: OmitEach<WorkerRequest, "id">, transfer: Transferable[] = [])
   });
 }
 
-/** Starts loading the model (about 11 MB plus the 15 MB engine, cached by the browser after the first visit). */
+/**
+ * Starts loading the models (carton 11 MB, damage 12 MB, plus the 15 MB engine; cached by the
+ * browser after the first visit). Only a missing carton model is an error.
+ */
 export function loadCartonModel(): Promise<void> {
-  loading ??= call({ type: "load", modelUrl: MODEL_URL, wasmUrl: WASM_URL })
+  loading ??= call({ type: "load", modelUrl: MODEL_URL, wasmUrl: WASM_URL, damageUrl: DAMAGE_URL })
     .then(() => undefined)
     .catch((e) => {
       loading = null;
@@ -106,10 +136,22 @@ export function loadCartonModel(): Promise<void> {
   return loading;
 }
 
-/** Finds the cartons in a photo or video frame. Takes ownership of the bitmap (it is closed). */
-export async function detectCartons(bitmap: ImageBitmap, { minScore = 0.4 } = {}): Promise<CartonResult> {
+/**
+ * Finds the cartons in a photo or video frame and, unless `damage` is false, checks each for
+ * damage. Takes ownership of the bitmap (it is closed).
+ */
+export async function detectCartons(bitmap: ImageBitmap, { minScore = 0.4, damage = true } = {}): Promise<CartonResult> {
   const result = await call(
-    { type: "detect", bitmap, minScore, model: MODEL_NAME, modelUrl: MODEL_URL, wasmUrl: WASM_URL },
+    {
+      type: "detect",
+      bitmap,
+      minScore,
+      model: MODEL_NAME,
+      modelUrl: MODEL_URL,
+      wasmUrl: WASM_URL,
+      damageUrl: damage ? DAMAGE_URL : "",
+      damageModel: DAMAGE_MODEL_NAME,
+    },
     [bitmap],
   );
   if (!result) throw new Error("The model returned no result.");

@@ -1,10 +1,12 @@
 /**
- * Background worker that runs the carton model, so the page and the live camera view never wait
- * for it. Started by carton-model.ts; one request at a time (a model session runs one at once).
+ * Background worker that runs the carton model, then the damage model on each case it found, so
+ * the page and the live camera view never wait for them. Started by carton-model.ts; one request
+ * at a time (a model session runs one at once).
  */
 import type { InferenceSession } from "onnxruntime-web";
-import type { CartonResult, WorkerReply, WorkerRequest } from "./carton-model";
+import type { Carton, CartonResult, DamageRun, WorkerReply, WorkerRequest } from "./carton-model";
 import { decodeDetections, INPUT_SIZE, letterbox, maskFor, maskPixels, outlineOf, toImageBox, toInputTensor } from "./carton-seg";
+import { bigEnough, type CartonDamage, DAMAGE_INPUT, damageCrop, fitCrop } from "./damage";
 import { edgeAngle, toGray } from "./edge-angle";
 import { facesToPhoto, frontMask, splitFaces } from "./faces";
 
@@ -18,15 +20,37 @@ let loading: Promise<{ ort: Ort; session: InferenceSession }> | null = null;
 
 class Missing extends Error {}
 
-async function load(modelUrl: string, wasmUrl: string) {
+async function engine(wasmUrl: string): Promise<Ort> {
   const ort: Ort = await import("onnxruntime-web/wasm");
   ort.env.wasm.wasmPaths = { wasm: new URL(wasmUrl, self.location.origin).href };
   ort.env.wasm.numThreads = 1; // several threads need cross-origin isolation headers
-  const res = await fetch(new URL(modelUrl, self.location.origin));
+  return ort;
+}
+
+async function session(ort: Ort, url: string): Promise<InferenceSession> {
+  const res = await fetch(new URL(url, self.location.origin));
   if (res.status === 404) throw new Missing();
   if (!res.ok) throw new Error(`Loading the model failed (HTTP ${res.status}).`);
-  const session = await ort.InferenceSession.create(new Uint8Array(await res.arrayBuffer()), { executionProviders: ["wasm"] });
-  return { ort, session };
+  return ort.InferenceSession.create(new Uint8Array(await res.arrayBuffer()), { executionProviders: ["wasm"] });
+}
+
+async function load(modelUrl: string, wasmUrl: string) {
+  const ort = await engine(wasmUrl);
+  return { ort, session: await session(ort, modelUrl) };
+}
+
+// The damage model loads alongside; if it isn't on the server, the carton check still runs.
+let damageLoading: Promise<InferenceSession | null> | null = null;
+
+function getDamage(url: string, wasmUrl: string): Promise<InferenceSession | null> {
+  damageLoading ??= engine(wasmUrl)
+    .then((ort) => session(ort, url))
+    .catch((e) => {
+      if (e instanceof Missing) return null; // stays missing until the page reloads
+      damageLoading = null; // a later photo can try again
+      throw e;
+    });
+  return damageLoading;
 }
 
 function getModel(modelUrl: string, wasmUrl: string) {
@@ -48,7 +72,6 @@ async function detect(bitmap: ImageBitmap, minScore: number, modelUrl: string, w
   c2d.fillStyle = "rgb(114, 114, 114)"; // the grey the model was trained with around letterboxed photos
   c2d.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
   c2d.drawImage(bitmap, lb.padX, lb.padY, lb.width, lb.height);
-  bitmap.close();
 
   const pixels = c2d.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE).data;
   const input = new ort.Tensor("float32", toInputTensor(pixels), [1, 3, INPUT_SIZE, INPUT_SIZE]);
@@ -57,7 +80,7 @@ async function detect(bitmap: ImageBitmap, minScore: number, modelUrl: string, w
   const protos = out[session.outputNames[1]];
   const found = decodeDetections(det.data as Float32Array, det.dims, { minScore });
   const gray = found.length ? toGray(pixels, INPUT_SIZE, INPUT_SIZE) : null;
-  const cartons = found.map((d) => {
+  const cartons: Carton[] = found.map((d) => {
     const px = maskPixels(d, protos.data as Float32Array, protos.dims);
     const faces = gray && splitFaces(gray, INPUT_SIZE, INPUT_SIZE, px);
     return {
@@ -69,13 +92,75 @@ async function detect(bitmap: ImageBitmap, minScore: number, modelUrl: string, w
       edge: gray && edgeAngle(gray, INPUT_SIZE, INPUT_SIZE, px),
       faces: faces && facesToPhoto(faces, lb),
       frontEdge: gray && faces ? edgeAngle(gray, INPUT_SIZE, INPUT_SIZE, frontMask(px, faces)) : null,
+      damage: null,
     };
   });
   const maskSize = { width: protos.dims[3], height: protos.dims[2] };
   input.dispose();
   det.dispose();
   protos.dispose();
-  return { model: "", width, height, letterbox: lb, maskSize, cartons, ms: performance.now() - t0 };
+  return { model: "", width, height, letterbox: lb, maskSize, cartons, ms: performance.now() - t0, damage: { status: "skipped" } };
+}
+
+/** At most this many crops go through the damage model at once (memory on phones). */
+const DAMAGE_BATCH = 8;
+
+/**
+ * The second check: each case cropped from the full photo (not the small model input), fitted
+ * into the damage model's square, and scored. Fills in carton.damage; cases too small to judge
+ * keep null.
+ */
+async function checkDamage(bitmap: ImageBitmap, cartons: Carton[], url: string, model: string, wasmUrl: string): Promise<DamageRun> {
+  let s: InferenceSession | null;
+  try {
+    s = await getDamage(url, wasmUrl);
+  } catch (e) {
+    return { status: "error", message: e instanceof Error ? e.message : String(e) };
+  }
+  if (!s) return { status: "missing" };
+  const t0 = performance.now();
+  const ort = await engine(wasmUrl);
+  const canvas = new OffscreenCanvas(DAMAGE_INPUT, DAMAGE_INPUT);
+  const c2d = canvas.getContext("2d", { willReadFrequently: true });
+  if (!c2d) return { status: "error", message: "This browser can't prepare the photo (no 2D canvas)." };
+  c2d.imageSmoothingQuality = "high"; // training shrank crops with area averaging
+  const todo = cartons
+    .map((c) => ({ c, crop: damageCrop(c.box, bitmap.width, bitmap.height) }))
+    .filter(({ crop }) => bigEnough(crop));
+  const plane = 3 * DAMAGE_INPUT * DAMAGE_INPUT;
+  for (let start = 0; start < todo.length; start += DAMAGE_BATCH) {
+    const batch = todo.slice(start, start + DAMAGE_BATCH);
+    const data = new Float32Array(batch.length * plane);
+    const fits = batch.map(({ crop }, k) => {
+      const fit = fitCrop(crop);
+      c2d.fillStyle = "rgb(114, 114, 114)";
+      c2d.fillRect(0, 0, DAMAGE_INPUT, DAMAGE_INPUT);
+      c2d.drawImage(bitmap, crop.x, crop.y, crop.w, crop.h, fit.padX, fit.padY, fit.width, fit.height);
+      data.set(toInputTensor(c2d.getImageData(0, 0, DAMAGE_INPUT, DAMAGE_INPUT).data, DAMAGE_INPUT), k * plane);
+      return { scale: fit.scale, padX: fit.padX, padY: fit.padY };
+    });
+    const input = new ort.Tensor("float32", data, [batch.length, 3, DAMAGE_INPUT, DAMAGE_INPUT]);
+    const out = await s.run({ [s.inputNames[0]]: input });
+    const score = out.score ?? out[s.outputNames[0]];
+    const cam = out.cam ?? out[s.outputNames[1]];
+    const camSize = cam.dims[cam.dims.length - 1];
+    const cell = camSize * camSize;
+    const camData = cam.data as Float32Array;
+    batch.forEach(({ c, crop }, k) => {
+      const damage: CartonDamage = {
+        score: (score.data as Float32Array)[k],
+        cam: camData.slice(k * cell, (k + 1) * cell),
+        camSize,
+        crop,
+        fit: fits[k],
+      };
+      c.damage = damage;
+    });
+    input.dispose();
+    score.dispose();
+    cam.dispose();
+  }
+  return { status: "ran", model, ms: performance.now() - t0 };
 }
 
 // Live frames and photos can arrive together; a session runs one request at a time, so queue them.
@@ -87,12 +172,22 @@ ctx.onmessage = ({ data: req }) => {
 async function handle(req: WorkerRequest) {
   try {
     if (req.type === "load") {
+      getDamage(req.damageUrl, req.wasmUrl).catch(() => {}); // a failure is reported with the first photo
       await getModel(req.modelUrl, req.wasmUrl);
       ctx.postMessage({ id: req.id, ok: true });
     } else {
       const result = await detect(req.bitmap, req.minScore, req.modelUrl, req.wasmUrl);
       result.model = req.model;
-      const buffers = result.cartons.flatMap((c) => [c.mask.buffer, ...[c.edge, c.frontEdge].flatMap((e) => (e ? [e.hist.buffer] : []))]) as ArrayBuffer[];
+      if (req.damageUrl && result.cartons.length) {
+        result.damage = await checkDamage(req.bitmap, result.cartons, req.damageUrl, req.damageModel, req.wasmUrl);
+        if (result.damage.status === "ran") result.ms += result.damage.ms;
+      }
+      req.bitmap.close();
+      const buffers = result.cartons.flatMap((c) => [
+        c.mask.buffer,
+        ...[c.edge, c.frontEdge].flatMap((e) => (e ? [e.hist.buffer] : [])),
+        ...(c.damage ? [c.damage.cam.buffer] : []),
+      ]) as ArrayBuffer[];
       ctx.postMessage({ id: req.id, ok: true, result }, buffers);
     }
   } catch (e) {

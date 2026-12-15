@@ -2,6 +2,7 @@
  * Turning a checked photo into what /api/checks saves: a smaller JPEG of the photo, the "What it
  * found" picture, and the check as a record (see savedCheckInput).
  */
+import { worst } from "@/components/verdict";
 import type { SavedCheckInput } from "@/lib/checks/saved";
 import type { Area, CheckKind, Finding } from "@/lib/results/types";
 import type { PhotoCheck } from "./capture-client";
@@ -48,20 +49,24 @@ export function toSavedInput(
   check: PhotoCheck,
   photo: { width: number; height: number },
 ): SavedCheckInput {
-  const { result, markers, sharpness, measurement, markerMm, note, orientation, orientationNote } = check;
+  const { result, markers, sharpness, measurement, markerMm, note, orientation, orientationNote, damage, damageNote } = check;
   const n = result.cartons.length;
-  const findings: Finding[] = (orientation?.findings ?? []).map((f) => ({
+  const findings: Finding[] = [...(orientation?.findings ?? []), ...(damage?.findings ?? [])].map((f) => ({
     ...f,
     detail: f.detail.slice(0, 500),
     ...(f.area ? { area: clampArea(f.area) } : {}),
   }));
-  const summary =
-    orientation?.summary ?? (n === 0 ? "No cases found." : `${n} case${n === 1 ? "" : "s"} found; the alignment check didn't run.`);
+  const ran = [orientation?.summary, damage?.summary].filter((t): t is string => !!t);
+  const summary = ran.length
+    ? ran.join(". ")
+    : n === 0
+      ? "No cases found."
+      : `${n} case${n === 1 ? "" : "s"} found; neither the alignment nor the damage check ran.`;
   return {
     kind: shot.kind,
     layer: shot.kind === "layer" ? shot.layer : null,
-    // Without an alignment result nothing was checked, so a person should look.
-    verdict: orientation?.verdict ?? "review",
+    // The worst of the checks that ran; if none ran nothing was checked, so a person should look.
+    verdict: worst(orientation?.verdict, damage?.verdict) ?? "review",
     summary: summary.slice(0, 2000),
     casesFound: n,
     capturedAt: shot.takenAt,
@@ -76,6 +81,11 @@ export function toSavedInput(
         : null,
       note,
       orientationNote,
+      damageNote,
+      // Each check's own result, for the badges on the saved page (null: didn't run).
+      checks: { alignment: orientation?.verdict ?? null, damage: damage?.verdict ?? null },
+      damageModel: result.damage.status === "ran" ? result.damage.model : null,
+      damageScores: result.cartons.map((c) => (c.damage ? Math.round(c.damage.score * 100) / 100 : null)),
       modelMs: result.ms,
       scores: result.cartons.map((c) => Math.round(c.score * 100) / 100),
       auto: shot.auto,
