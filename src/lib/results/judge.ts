@@ -75,18 +75,27 @@ function check(
   out.push({ code, verdict: v, detail: describe(limitValue), ...(slot ? { slot } : {}) });
 }
 
-/** The damage check on one case: pass, a look, or rejected, from the damage model's 0-1 score. */
-export function judgeDamage(score: number): Verdict {
-  return level(score, LIMITS.damageScore);
+/**
+ * The damage check on one case: pass, a look, or rejected, from the damage model's 0-1 score.
+ * `lowest` is its lowest score with the case framed a little tighter or looser: a reject has to
+ * hold up every way. On the test photos that turned 2 of 3 false rejects of intact cases into
+ * reviews, and 3 of 48 rejects of damaged ones; none of either dropped to a pass.
+ */
+export function judgeDamage(score: number, lowest = score): Verdict {
+  const v = level(score, LIMITS.damageScore);
+  return v === "fail" && lowest <= LIMITS.damageScore.fail ? "review" : v;
 }
 
 /** The damage finding for one case, or null if it passed. `who` names the case, e.g. "Case 3". */
-export function damageFinding(score: number, who?: string): Finding | null {
-  const v = judgeDamage(score);
+export function damageFinding(score: number, who?: string, lowest = score): Finding | null {
+  const v = judgeDamage(score, lowest);
   if (v === "pass") return null;
   const L = LIMITS.damageScore;
+  const unsteady = score > L.fail && v === "review";
   const shown = overLimit(score, v === "fail" ? L.fail : L.review, 2);
-  const text = `amage model score ${shown} (review above ${L.review}, reject above ${L.fail})`;
+  const text = unsteady
+    ? `amage model score ${shown}, but ${lowest.toFixed(2)} with the case framed a little differently, so not rejected (review above ${L.review}, reject above ${L.fail} every way)`
+    : `amage model score ${shown} (review above ${L.review}, reject above ${L.fail})`;
   return { code: "damage", verdict: v, detail: who ? `${who}: d${text}` : `D${text}` };
 }
 

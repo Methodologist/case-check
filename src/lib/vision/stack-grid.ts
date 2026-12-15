@@ -171,8 +171,9 @@ export function joinCartons(a: Carton, b: Carton): Carton {
           }
         : null,
     frontEdge: big.frontEdge,
-    // The worse of the two pieces: damage on either half is damage on the case.
-    damage: !a.damage ? b.damage : !b.damage ? a.damage : a.damage.score >= b.damage.score ? a.damage : b.damage,
+    // Not judged: each piece was scored from a crop of half the case, and the damage model, trained
+    // on whole cases, reads the cut as damage. The page says the case wasn't checked.
+    damage: null,
   };
 }
 

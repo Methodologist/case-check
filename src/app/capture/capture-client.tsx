@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { damageFinding, judgeDamage, LIMITS, overLimit } from "@/lib/results/judge";
+import { LIMITS, overLimit } from "@/lib/results/judge";
 import { layerPattern, PATTERNS } from "@/lib/results/patterns";
-import type { Area, CheckKind, Finding, Verdict } from "@/lib/results/types";
+import type { CheckKind, Finding, Verdict } from "@/lib/results/types";
 import type { Point } from "@/lib/scale";
 import { assessAim, stepAutoCapture, type AutoCaptureState, type SeenMarker } from "@/lib/vision/aim";
 import { detectCartons, loadCartonModel, ModelMissingError, type CartonResult } from "@/lib/vision/carton-model";
@@ -17,6 +17,7 @@ import { analyzeLayer, caseRect, MIN_RELATIVE_CASES, relativeAngles } from "@/li
 import { caseAt, centroid, inputPixelPx, measureCase, MIN_FILL, touchesEdge, type CaseMeasurement, type RotatedRect } from "@/lib/vision/measure";
 import { AimChecklist, AimOverlay } from "./aim-overlay";
 import { CartonOverlay } from "./carton-overlay";
+import { checkDamage } from "./damage-check";
 import { canvasJpeg, shrinkJpeg, toSavedInput } from "./save";
 import { useAimAssist } from "./use-aim-assist";
 import { SAVED_PHOTO_SIDE } from "@/lib/checks/saved";
@@ -174,7 +175,7 @@ function buildCheck(
     orientation.summary += gridNote(grid.ignored.map((g) => g.reason), grid.joined.map((i) => i + 1));
   }
   const ignored = grid?.ignored ?? [];
-  const { damage, damageNote } = checkDamage(result, orientation);
+  const { damage, damageNote } = checkDamage(result, orientation, grid?.joined ?? []);
   const base = {
     result,
     markers,
@@ -214,70 +215,6 @@ function buildCheck(
       ? `The marker looks tilted (${measurement.skew.toFixed(2)}): the photo wasn't straight down, so the size may be off by several percent.`
       : null;
   return { ...base, measured, measurement, note };
-}
-
-/** A box in photo pixels as fractions of the photo, for highlighting on saved pages. */
-function areaOf(box: Box, result: CartonResult): Area {
-  return {
-    x: box[0] / result.width,
-    y: box[1] / result.height,
-    w: (box[2] - box[0]) / result.width,
-    h: (box[3] - box[1]) / result.height,
-  };
-}
-
-/** The slot a case was matched to in a layer check, if any. */
-function slotOf(index: number, orientation: Orientation | null): number | null {
-  if (orientation?.basis !== "layer") return null;
-  const m = orientation.marks.find((k) => k.index === index)?.text.match(/^Slot (\d+)/);
-  return m ? Number(m[1]) : null;
-}
-
-/** The damage model's score on each case, judged against the damage limits. */
-function checkDamage(result: CartonResult, orientation: Orientation | null): { damage: DamageCheck | null; damageNote: string | null } {
-  const run = result.damage;
-  const n = result.cartons.length;
-  if (n === 0 || run.status === "skipped") return { damage: null, damageNote: null };
-  if (run.status === "missing") return { damage: null, damageNote: "The damage model isn't on this server, so damage wasn't checked." };
-  if (run.status === "error") return { damage: null, damageNote: `The damage check failed: ${run.message}` };
-  const findings: Finding[] = [];
-  const flagged: string[] = [];
-  // A case cut off by the photo's edge isn't judged: half a case can't be called intact or damaged,
-  // and the model, trained on whole cases, reads the cut as damage.
-  const edge = 2 * inputPixelPx(result.letterbox);
-  let cutOff = 0;
-  const cases = result.cartons.map((c, i) => {
-    if (!c.damage) return null;
-    if (touchesEdge(c.box, result.width, result.height, edge)) {
-      cutOff++;
-      return null;
-    }
-    const slot = slotOf(i, orientation);
-    const who = slot ? `Case in slot ${slot}` : `Case ${i + 1}`;
-    const f = damageFinding(c.damage.score, who);
-    if (f) {
-      findings.push({ ...f, area: areaOf(c.box, result), ...(slot ? { slot } : {}) });
-      flagged.push(slot ? `slot ${slot}` : String(i + 1));
-    }
-    return judgeDamage(c.damage.score);
-  });
-  const judged = cases.filter((v): v is Verdict => v !== null);
-  const small = n - judged.length - cutOff;
-  const skipped = [
-    small ? `${plural(small, "case")} too small in the photo to check; move closer so each case fills more of it` : "",
-    cutOff ? `${plural(cutOff, "case")} cut off by the edge of the photo, so not checked` : "",
-  ].filter(Boolean);
-  if (!judged.length) {
-    return { damage: { verdict: null, summary: `Damage: not checked. ${skipped.join(". ")}`, findings, cases }, damageNote: null };
-  }
-  // As with alignment, a case the check couldn't look at is never a pass.
-  let verdict = worst(judged);
-  if (skipped.length && verdict === "pass") verdict = "review";
-  const summary =
-    `Damage: ${plural(judged.length, "case")} checked` +
-    (flagged.length ? `; ${flagged.length} may be damaged (${flagged.join(", ")})` : ", none look damaged") +
-    (skipped.length ? `. ${skipped.join(". ")}` : "");
-  return { damage: { verdict, summary, findings, cases }, damageNote: null };
 }
 
 /** What the grid left out or joined, for the summary: "" when it changed nothing. */

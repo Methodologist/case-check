@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bigEnough, type CartonDamage, DAMAGE_INPUT, damageAt, damageCrop, fitCrop, heatAt, mirrorCam, mirrorPlanes, sigmoid } from "./damage";
+import { bigEnough, type CartonDamage, DAMAGE_INPUT, damageAt, damageCrop, fitCrop, heatAt, mirrorCam, mirrorPlanes, sigmoid, STEADY_VIEWS, steadyCrops } from "./damage";
 
 describe("damageCrop", () => {
   it("adds an 8% margin round the box", () => {
@@ -26,6 +26,7 @@ describe("damageAt", () => {
   // A 2x2 heatmap over a 448 x 448 crop at (100, 100): damage in the top-left quarter only.
   const d: CartonDamage = {
     score: 0.5,
+    lowest: 0.5,
     cam: Float32Array.from([4, -4, -4, -4]),
     camSize: 2,
     crop: { x: 100, y: 100, w: 448, h: 448 },
@@ -57,6 +58,7 @@ describe("damage model file", () => {
 describe("heatAt", () => {
   const sure: CartonDamage = {
     score: 1,
+    lowest: 1,
     cam: Float32Array.from([12, 6, 6, -3]),
     camSize: 2,
     crop: { x: 0, y: 0, w: 224, h: 224 },
@@ -81,5 +83,17 @@ describe("mirroring", () => {
 
   it("lines a mirrored heatmap back up with the photo", () => {
     expect(Array.from(mirrorCam(Float32Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9]), 3))).toEqual([3, 2, 1, 6, 5, 4, 9, 8, 7]);
+  });
+});
+
+describe("steadyCrops", () => {
+  it("frames the case tighter, looser and nudged each way, clipped to the photo", () => {
+    const crops = steadyCrops([100, 100, 300, 200], 1000, 800);
+    expect(crops).toHaveLength(STEADY_VIEWS.length);
+    expect(crops[0]).toEqual({ x: 92, y: 96, w: 216, h: 108 }); // 4% margin
+    expect(crops[1]).toEqual({ x: 76, y: 88, w: 248, h: 124 }); // 12% margin
+    expect(crops[2]).toEqual({ x: 78, y: 92, w: 232, h: 116 }); // 8% margin, 3% left
+    expect(crops[5]).toEqual({ x: 84, y: 95, w: 232, h: 116 }); // 8% margin, 3% down
+    expect(steadyCrops([0, 0, 200, 100], 1000, 800)[2].x).toBe(0);
   });
 });

@@ -15,7 +15,7 @@ const carton = (score: number | null): Carton => ({
   damage:
     score === null
       ? null
-      : { score, cam: new Float32Array(49), camSize: 7, crop: { x: 76, y: 84, w: 348, h: 232 }, fit: { scale: 0.64, padX: 0, padY: 38 } },
+      : { score, lowest: score, cam: new Float32Array(49), camSize: 7, crop: { x: 76, y: 84, w: 348, h: 232 }, fit: { scale: 0.64, padX: 0, padY: 38 } },
 });
 
 const result = (cartons: Carton[]): CartonResult => ({
@@ -81,6 +81,17 @@ describe("toSavedInput", () => {
     const saved = toSavedInput(shot, check({ orientation: null, damage: { ...damage, verdict: "pass", findings: [] } }), photo);
     expect(saved.verdict).toBe("pass");
     expect(saved.details.checks).toEqual({ alignment: null, damage: "pass" });
+  });
+
+  it("asks for a look when the damage check failed, even if alignment passed", () => {
+    const saved = toSavedInput(shot, check({ damage: null, damageNote: "The damage check failed: out of memory" }), photo);
+    expect(saved.verdict).toBe("review");
+    expect(saved.details.checks).toEqual({ alignment: "pass", damage: null });
+  });
+
+  it("saves damage scores only for cases the damage check judged", () => {
+    const saved = toSavedInput(shot, check({ damage: { ...damage, cases: [null, "fail"] } }), photo);
+    expect(saved.details.damageScores).toEqual([null, 0.81]);
   });
 
   it("asks for a look when neither check ran", () => {

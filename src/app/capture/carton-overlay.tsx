@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { INPUT_SIZE } from "@/lib/vision/carton-seg";
 import { heatAt } from "@/lib/vision/damage";
-import { LIMITS } from "@/lib/results/judge";
+import { LIMITS, overLimit } from "@/lib/results/judge";
 import type { Verdict } from "@/lib/results/types";
 import { IGNORED_TEXT } from "@/lib/vision/stack-grid";
 import type { PhotoCheck } from "./capture-client";
@@ -222,7 +222,8 @@ export function CartonOverlay({
         if (!c.damage || !v || v === "pass") return;
         const [r, g, b] = VERDICT_RGB[v];
         const [x1, y1] = c.box.map((n) => n * d);
-        const text = `${DAMAGE_TAG[v]}: damage ${c.damage.score.toFixed(2)}`;
+        // Enough digits that the score visibly passes its limit (0.7034 reads 0.703, not 0.70).
+        const text = `${DAMAGE_TAG[v]}: damage ${overLimit(c.damage.score, LIMITS.damageScore[v], 2)}`;
         const at = { left: x1 + line * 2, top: y1 + line * 2, right: x1 + line * 6 + ctx.measureText(text).width, bottom: y1 + line * 6 + fontPx };
         if (damageTags.some((t) => at.left < t.right && t.left < at.right && at.top < t.bottom && t.top < at.bottom)) return;
         damageTags.push(tag(text, at.left, at.top, `rgb(${r} ${g} ${b})`, v === "fail" ? "#fff" : "#000"));

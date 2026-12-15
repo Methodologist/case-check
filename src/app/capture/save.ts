@@ -66,7 +66,8 @@ export function toSavedInput(
     kind: shot.kind,
     layer: shot.kind === "layer" ? shot.layer : null,
     // The worst of the checks that ran; if none ran nothing was checked, so a person should look.
-    verdict: worst(orientation?.verdict, damage?.verdict) ?? "review",
+    // A damage check that failed or wasn't on the server leaves the cases unlooked-at: review too.
+    verdict: worst(orientation?.verdict, damage?.verdict, n > 0 && !damage && damageNote ? "review" : null) ?? "review",
     summary: summary.slice(0, 2000),
     casesFound: n,
     capturedAt: shot.takenAt,
@@ -85,7 +86,8 @@ export function toSavedInput(
       // Each check's own result, for the badges on the saved page (null: didn't run).
       checks: { alignment: orientation?.verdict ?? null, damage: damage?.verdict ?? null },
       damageModel: result.damage.status === "ran" ? result.damage.model : null,
-      damageScores: result.cartons.map((c) => (c.damage ? Math.round(c.damage.score * 100) / 100 : null)),
+      // Only cases the damage check judged: a cut-off case's score is not a reading of the case.
+      damageScores: result.cartons.map((c, i) => (c.damage && damage?.cases[i] ? Math.round(c.damage.score * 100) / 100 : null)),
       modelMs: result.ms,
       scores: result.cartons.map((c) => Math.round(c.score * 100) / 100),
       auto: shot.auto,

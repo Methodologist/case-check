@@ -12,6 +12,19 @@ export const DAMAGE_INPUT = 224;
 /** Margin added round each case's box before cropping, as a fraction of its width and height. */
 export const DAMAGE_MARGIN = 0.08;
 /**
+ * Other framings a case about to be rejected is scored at: tighter, looser, and nudged 3% of its
+ * size each way. On one of our own photos the model's score swung from 0.15 to 0.99 with a 10 px
+ * move of the crop, so a reject must hold at every one. dx, dy: fractions of the box's size.
+ */
+export const STEADY_VIEWS: readonly { margin: number; dx: number; dy: number }[] = [
+  { margin: 0.04, dx: 0, dy: 0 },
+  { margin: 0.12, dx: 0, dy: 0 },
+  { margin: DAMAGE_MARGIN, dx: -0.03, dy: 0 },
+  { margin: DAMAGE_MARGIN, dx: 0.03, dy: 0 },
+  { margin: DAMAGE_MARGIN, dx: 0, dy: -0.03 },
+  { margin: DAMAGE_MARGIN, dx: 0, dy: 0.03 },
+];
+/**
  * Cases whose crop is narrower than this (photo pixels) aren't checked: upscaled that far, the
  * model is guessing at blur. Distant cases in a whole-pallet photo can fall under it.
  */
@@ -34,8 +47,13 @@ export interface CropFit {
 
 /** The model's verdict on one case. */
 export interface CartonDamage {
-  /** 0 (looks intact) to 1 (looks damaged). */
+  /** 0 (looks intact) to 1 (looks damaged), with the case framed at DAMAGE_MARGIN. */
   score: number;
+  /**
+   * The lowest score over that and the STEADY_VIEWS framings: a reject needs every one over the
+   * line. Only cases scoring over the reject line get the extra framings; for the rest it is score.
+   */
+  lowest: number;
   /** Heatmap, camSize x camSize, row by row: per-area evidence (logits; above 0 leans damaged). */
   cam: Float32Array;
   camSize: number;
@@ -53,6 +71,15 @@ export function damageCrop(box: Box, width: number, height: number, margin = DAM
   const xb = Math.min(width, Math.round(x1 + mx));
   const yb = Math.min(height, Math.round(y1 + my));
   return { x: xa, y: ya, w: Math.max(0, xb - xa), h: Math.max(0, yb - ya) };
+}
+
+/** The case's crop at each of the STEADY_VIEWS framings. */
+export function steadyCrops(box: Box, width: number, height: number): CropRect[] {
+  const bw = box[2] - box[0];
+  const bh = box[3] - box[1];
+  return STEADY_VIEWS.map(({ margin, dx, dy }) =>
+    damageCrop([box[0] + dx * bw, box[1] + dy * bh, box[2] + dx * bw, box[3] + dy * bh], width, height, margin),
+  );
 }
 
 /** Whether a crop is big enough in the photo to judge. */

@@ -137,8 +137,9 @@ photo: the carton model already outlines each case, and the damage model judges 
 against its neighbours or the layer plan) and **Damage**. A badge reads "Not run" when its check couldn't
 run, never "Pass". The damage model runs in the same browser worker as the carton model, right after it,
 on crops from the full-size photo (`src/lib/vision/damage.ts`, `carton.worker.ts`); the live aiming view
-skips it to stay fast. Cases cut off by the photo's edge aren't scored (the model, trained on whole
-cases, read the cut as damage). Flagged cases keep their original box and get the heatmap and a tag naming the
+skips it to stay fast. Cases cut off by the photo's edge, or outlined in two pieces, aren't judged (the
+model, trained on whole cases, reads the cut as damage); a photo with such a case is never a plain pass.
+A failed or missing damage check leaves the photo at review rather than letting alignment alone pass it. Flagged cases keep their original box and get the heatmap and a tag naming the
 verdict and score ("✕ Fail: damage 0.64"), in amber (look at it) or red (rejected), as inspection screens do; saved checks keep
 both results. If the model file isn't on the server, the carton checks still run and the page says so.
 
@@ -152,7 +153,11 @@ both results. If the model file isn't on the server, the carton checks still run
    photo as the other marks, only for cases over the review limit, with a toggle to hide it.
 4. **Judge with named limits**, tuned to miss as little damage as possible: a damage score over 0.35 asks
    for review and over 0.7 fails the case (0.6 at first; see below). A false alarm costs a person a glance; a missed crushed case
-   costs a pallet.
+   costs a pallet. A case over 0.7 is scored again at six other framings (tighter, looser, nudged 3% each
+   way) and only fails if every one is over 0.7, otherwise it is a review that says so: on one of our own
+   photos an intact case's score swung from 0.15 to 0.99 with a 10 px move of the crop. On the test photos
+   this turned 2 of 3 false rejects into reviews and 3 of 48 true rejects into reviews; nothing flagged
+   dropped to a pass, and only cases over 0.7 cost the extra time.
 
 **Training data.**
 

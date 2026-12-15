@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Box } from "./carton-seg";
 import type { Carton, CartonResult } from "./carton-model";
-import { applyStackGrid, fitStackGrid, groupRows } from "./stack-grid";
+import { applyStackGrid, joinCartons, fitStackGrid, groupRows } from "./stack-grid";
 
 type Case = { box: Box; score: number };
 const c = (x0: number, y0: number, x1: number, y1: number, score = 0.88): Case => ({ box: [x0, y0, x1, y1], score });
@@ -151,5 +151,12 @@ describe("applyStackGrid", () => {
     expect(j.score).toBe(0.8);
     expect(j.faces?.front).toEqual([140, 180]);
     expect(Array.from(j.mask)).toEqual([1, 1, 0, 0]);
+  });
+
+  it("leaves a joined case's damage unjudged: each piece was scored from half a case", () => {
+    const half = { score: 0.8, lowest: 0.8, cam: new Float32Array(49), camSize: 7, crop: { x: 0, y: 0, w: 100, h: 100 }, fit: { scale: 1, padX: 0, padY: 0 } };
+    const a = { ...carton([140, 100, 158, 140], 0.7, [140, 158]), damage: half };
+    const b = { ...carton([157, 100, 180, 140], 0.8, [157, 180]), damage: { ...half, score: 0.4, lowest: 0.4 } };
+    expect(joinCartons(a, b).damage).toBeNull();
   });
 });
