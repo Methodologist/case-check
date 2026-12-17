@@ -19,7 +19,10 @@ export default function SavedChecksPage() {
         <p className="eyebrow">Records</p>
         <h1 className="text-3xl font-semibold tracking-tight">Saved checks</h1>
         <p className="text-zinc-600 dark:text-zinc-400">
-          Real photos saved from the camera page, newest first. Only you can see them.
+          Real photos saved from the camera page, newest first. Only you can see them.{" "}
+          <a href="/api/v1/checks?format=csv&limit=5000" download className="underline">
+            Download as CSV
+          </a>
         </p>
       </header>
       <Suspense fallback={<p className="text-zinc-500">Loading saved checks…</p>}>

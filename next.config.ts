@@ -18,11 +18,9 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];
   },
-  // The sample-data pages are gone; old links land on the real dashboard or the saved check.
+  // The sample check pages are gone; old links land on the saved check.
   async redirects() {
     return [
-      { source: "/pallets", destination: "/results", permanent: false },
-      { source: "/pallets/:id", destination: "/results", permanent: false },
       { source: "/results/:id", destination: "/checks/:id", permanent: false },
     ];
   },

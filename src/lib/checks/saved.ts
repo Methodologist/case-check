@@ -39,6 +39,8 @@ export const savedCheckInput = z
     details: z.record(z.string(), z.unknown()),
     photoWidth: z.number().int().min(1).max(10000),
     photoHeight: z.number().int().min(1).max(10000),
+    /** The pallet it belongs to (one of the user's own; the database refuses anyone else's). */
+    palletId: z.uuid().nullable().default(null),
   })
   .refine((c) => JSON.stringify(c.details).length <= 64_000, { message: "details too large", path: ["details"] })
   .refine((c) => (c.kind === "layer") === (c.layer !== null), { message: "layer is set only for layer checks", path: ["layer"] });
@@ -61,6 +63,7 @@ export interface CheckRow {
   overlay_key: string | null;
   photo_width: number | null;
   photo_height: number | null;
+  pallet_id: string | null;
 }
 
 /** Columns the list page needs (not the findings and details). */

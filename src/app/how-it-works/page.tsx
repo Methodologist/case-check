@@ -19,7 +19,7 @@ export const metadata: Metadata = {
 
 type Status = "Built" | "Next" | "Training";
 
-const STEPS: { title: string; text: string; who: "Camera" | "Trained model" | "Fixed rules" | "Database"; status: Status; note: string }[] = [
+const STEPS: { title: string; text: string; who: "Camera" | "Trained model" | "Fixed rules" | "Database" | "Server"; status: Status; note: string }[] = [
   {
     title: "Take a photo",
     text: "The phone points at one case, or down at a layer, or at the finished pallet.",
@@ -50,10 +50,17 @@ const STEPS: { title: string; text: string; who: "Camera" | "Trained model" | "F
   },
   {
     title: "Save the result",
-    text: "Photo, reason and time are saved to your private records, and the dashboard totals them.",
+    text: "Photo, reason and time are saved to your private records, tied to the pallet and its place in it, and the dashboard totals them.",
     who: "Database",
     status: "Built",
-    note: "Saved checks and the dashboard use real data.",
+    note: "Saved checks, pallets and the dashboard use real data.",
+  },
+  {
+    title: "Tell people and other systems",
+    text: "A failure emails its photo and reason; each shift gets a report; the line can poll PASS, HOLD or REJECT; and Claude or another system can read the records with a key.",
+    who: "Server",
+    status: "Built",
+    note: "Email waits on the sending setup; the line signal is simulated.",
   },
 ];
 
@@ -143,6 +150,21 @@ const YES_NO_RULES: { check: "Case" | "Layer" | "Pallet"; what: string; verdict:
   { check: "Pallet", what: "An outer case has its label facing in", verdict: "fail" },
 ];
 
+const OBJECTIVES = [
+  {
+    title: "Check what nothing else checks",
+    text: "Each case's condition, where each case sits in each layer, and the sides of a pallet, whether it is being built or broken down.",
+  },
+  {
+    title: "Keep a record",
+    text: "Every result with its photo, reason and time, tied to its pallet and its place in the pallet.",
+  },
+  {
+    title: "Make it useful",
+    text: "Tell the right person when something fails, report each shift, and answer questions in plain words.",
+  },
+];
+
 function fmt(n: number, unit: string) {
   return unit === "°" ? `${n}°` : unit ? `${n} ${unit}` : String(n);
 }
@@ -159,6 +181,35 @@ export default function HowItWorksPage() {
           trained model only finds where the cartons are. Fixed, readable rules decide whether that is OK.
         </p>
       </header>
+
+      <section aria-labelledby="objective" className="flex max-w-3xl flex-col gap-3">
+        <h2 id="objective" className="text-xl font-semibold tracking-tight">
+          Why it exists
+        </h2>
+        <p className="leading-7 text-zinc-600 dark:text-zinc-400">
+          Robot cells build pallets from cases at the end of a packing line and break incoming pallets back down at
+          the start of the next. The checks these lines have each look at one property of a case: the tape, the
+          barcode, the label, sometimes the weight. Nothing looks at a case&apos;s condition or confirms where it
+          ended up, so a crushed case or a turned one is found by hand once it is buried in a full pallet. Incoming
+          pallets arrive leaning or with shifted layers, and the robot finds out when a pick goes wrong. When a check
+          does fail, nothing keeps which case it was, why, or what it looked like.
+        </p>
+        <p className="text-sm text-zinc-600 dark:text-zinc-400">
+          The phone camera here stands in for cameras that would be mounted on the cell.
+        </p>
+        <ul className="grid gap-3 sm:grid-cols-3">
+          {OBJECTIVES.map((o) => (
+            <li key={o.title} className="flex flex-col gap-1 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+              <span className="font-medium">{o.title}</span>
+              <span className="text-sm text-zinc-600 dark:text-zinc-400">{o.text}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="text-sm text-zinc-600 dark:text-zinc-400">
+          It adds to what is already on the line rather than replacing it. Tape, barcode and weight checks keep doing
+          their jobs; the camera covers condition and placement, which they can&apos;t see, and keeps the photo record.
+        </p>
+      </section>
 
       <section aria-labelledby="pipeline" className="flex flex-col gap-4">
         <h2 id="pipeline" className="text-xl font-semibold tracking-tight">

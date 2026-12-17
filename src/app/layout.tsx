@@ -19,7 +19,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: { default: "Case check", template: "%s · Case check" },
-  description: "Camera inspection for shipping cases before and after palletizing (prototype).",
+  description: "Camera inspection for cases and pallets on automated palletizing and depalletizing lines (prototype).",
   appleWebApp: { capable: true, title: "Case check", statusBarStyle: "black-translucent" },
   icons: { apple: "/icons/apple-touch-icon.png" },
 };
@@ -35,6 +35,9 @@ const NAV = [
   { href: "/capture", label: "Camera" },
   { href: "/results", label: "Dashboard" },
   { href: "/checks", label: "Saved checks" },
+  { href: "/pallets", label: "Pallets" },
+  { href: "/reports", label: "Reports" },
+  { href: "/settings", label: "Settings" },
   { href: "/how-it-works", label: "How it works" },
 ] as const;
 

@@ -1,16 +1,17 @@
 /**
- * Read-only questions an assistant can ask about the saved check results.
+ * Read-only questions an assistant can ask about the saved checks.
  *
- * These are plain functions over the ResultsStore interface, so they work on the sample data today
- * and on the database later without changes. The MCP server (mcp/server.ts) wraps them as tools;
- * an in-app chat could call the same functions. Nothing here can change data: the store has no
- * write methods.
+ * Plain functions over a LineSource, so they answer from the real saved checks (db-source.ts) or
+ * from the generated sample shift (sample-source.ts) alike. The MCP server (mcp.ts) wraps them as
+ * tools, and the read API serves some of the same answers. Nothing here can change data: a
+ * LineSource has no write methods.
  *
  * All times are ISO 8601 in UTC.
  */
-import type { ResultsStore } from "../results/store";
+import type { CheckFilter, LineCheck, LinePallet, LineSource } from "../records/types";
+import { stageOf, stageOrder } from "../records/types";
 import { summarize } from "../results/summary";
-import type { CaseCheck, CheckKind, CheckResult, Finding, FindingCode, LayerCheck, Verdict } from "../results/types";
+import type { CheckKind, Finding, FindingCode, Verdict } from "../results/types";
 
 export const CHECK_KINDS = ["case", "layer", "pallet"] as const satisfies readonly CheckKind[];
 export const VERDICTS = ["pass", "fail", "review"] as const satisfies readonly Verdict[];
@@ -40,56 +41,78 @@ export interface TimeRange {
   to?: string;
 }
 
-function parseTime(value: string | undefined, name: string): number | undefined {
+function parseTime(value: string | undefined, name: string): string | undefined {
   if (value === undefined) return undefined;
   const t = Date.parse(value);
   if (Number.isNaN(t)) throw new Error(`"${name}" is not a valid ISO 8601 date/time: ${value}`);
-  return t;
+  return new Date(t).toISOString();
 }
 
-function timeFilter(range: TimeRange): (r: CheckResult) => boolean {
+/** The range checked and normalised to ISO 8601 UTC. */
+function checkedRange(range: TimeRange): TimeRange {
   const from = parseTime(range.from, "from");
   const to = parseTime(range.to, "to");
   if (from !== undefined && to !== undefined && from >= to) {
     throw new Error(`"from" (${range.from}) must be before "to" (${range.to})`);
   }
-  return (r) => {
-    const t = Date.parse(r.capturedAt);
-    return (from === undefined || t >= from) && (to === undefined || t < to);
-  };
+  return { from, to };
 }
 
-function span(results: readonly CheckResult[]): { first: string; last: string } | null {
-  if (!results.length) return null;
-  const times = results.map((r) => r.capturedAt).toSorted();
+function span(checks: readonly LineCheck[]): { first: string; last: string } | null {
+  if (!checks.length) return null;
+  const times = checks.map((c) => c.capturedAt).toSorted();
   return { first: times[0], last: times[times.length - 1] };
 }
 
 const findingRow = (f: Finding) => ({ code: f.code, verdict: f.verdict, detail: f.detail, ...(f.slot ? { slot: f.slot } : {}) });
 
+/** A pallet found by its id or its label ("P-1003"), so people can use the name they know. */
+export async function findPallet(source: LineSource, ref: string): Promise<LinePallet | null> {
+  const byId = await source.getPallet(ref);
+  if (byId) return byId;
+  const wanted = ref.trim().toLowerCase();
+  return (await source.listPallets()).find((p) => p.label.toLowerCase() === wanted) ?? null;
+}
+
 /** A compact, one-line-per-check view, for lists. */
-function compact(r: CheckResult) {
+function compact(c: LineCheck, pallets: ReadonlyMap<string, LinePallet>) {
+  const pallet = c.palletId ? pallets.get(c.palletId) : undefined;
   return {
-    id: r.id,
-    kind: r.kind,
-    verdict: r.verdict,
-    capturedAt: r.capturedAt,
-    palletId: r.palletId,
-    ...(r.kind === "case" ? { placedAt: r.placedAt } : {}),
-    ...(r.kind === "layer" ? { layer: r.layer } : {}),
-    hasPhoto: r.photo !== null,
-    findings: r.findings.map(findingRow),
+    id: c.id,
+    kind: c.kind,
+    stage: stageOf(c.kind, pallet?.flow ?? null),
+    verdict: c.verdict,
+    capturedAt: c.capturedAt,
+    pallet: pallet ? pallet.label : null,
+    ...(c.layer !== null ? { layer: c.layer } : {}),
+    hasPhoto: c.hasPhoto,
+    findings: c.findings.map(findingRow),
   };
 }
 
+const palletMap = async (source: LineSource) => new Map((await source.listPallets()).map((p) => [p.id, p]));
+
 /** Pass rate and the most common failure reasons for a time range (default: all data). */
-export async function lineSummary(store: ResultsStore, args: TimeRange & { kind?: CheckKind } = {}) {
-  const all = await store.listResults();
-  const inRange = timeFilter(args);
-  const rows = all.filter((r) => inRange(r) && (!args.kind || r.kind === args.kind));
+export async function lineSummary(source: LineSource, args: TimeRange & { kind?: CheckKind } = {}) {
+  const range = checkedRange(args);
+  const [all, pallets] = await Promise.all([source.listChecks(), palletMap(source)]);
+  const from = range.from ? Date.parse(range.from) : -Infinity;
+  const to = range.to ? Date.parse(range.to) : Infinity;
+  const rows = all.filter((c) => {
+    const t = Date.parse(c.capturedAt);
+    return t >= from && t < to && (!args.kind || c.kind === args.kind);
+  });
   const s = summarize(rows);
+  const byStage = new Map<string, { checks: number; fail: number; review: number }>();
+  for (const c of rows) {
+    const stage = stageOf(c.kind, (c.palletId && pallets.get(c.palletId)?.flow) || null);
+    const b = byStage.get(stage) ?? { checks: 0, fail: 0, review: 0 };
+    b.checks++;
+    if (c.verdict !== "pass") b[c.verdict]++;
+    byStage.set(stage, b);
+  }
   return {
-    sample: store.isSample,
+    sample: source.isSample,
     timesAreUtc: true,
     dataAvailable: span(all),
     matched: span(rows),
@@ -99,115 +122,132 @@ export async function lineSummary(store: ResultsStore, args: TimeRange & { kind?
     review: s.review,
     passRate: s.passRate === null ? null : Math.round(s.passRate * 1000) / 1000,
     byKind: s.byKind,
+    byStage: Object.fromEntries(byStage),
     byReason: s.byReason,
+    palletsTouched: new Set(rows.map((c) => c.palletId).filter(Boolean)).size,
   };
 }
 
 export interface ListChecksArgs extends TimeRange {
   kind?: CheckKind;
   verdict?: Verdict;
-  palletId?: string;
+  /** A pallet's id or label. */
+  pallet?: string;
   finding?: FindingCode;
   limit?: number;
 }
 
 /** Checks matching the filters, newest first. */
-export async function listChecks(store: ResultsStore, args: ListChecksArgs = {}) {
+export async function listChecks(source: LineSource, args: ListChecksArgs = {}) {
   const limit = Math.min(Math.max(1, Math.floor(args.limit ?? 20)), MAX_LIST);
-  const inRange = timeFilter(args);
-  const rows = (await store.listResults({ kind: args.kind, verdict: args.verdict, palletId: args.palletId })).filter(
-    (r) => inRange(r) && (!args.finding || r.findings.some((f) => f.code === args.finding)),
-  );
+  const range = checkedRange(args);
+  const filter: CheckFilter = { kind: args.kind, verdict: args.verdict, ...range };
+  if (args.pallet) {
+    const p = await findPallet(source, args.pallet);
+    if (!p) throw new Error(`No pallet "${args.pallet}". Use list_pallets to see them.`);
+    filter.palletId = p.id;
+  }
+  const [rows, pallets] = await Promise.all([source.listChecks(filter), palletMap(source)]);
+  const matched = args.finding ? rows.filter((c) => c.findings.some((f) => f.code === args.finding)) : rows;
   return {
-    sample: store.isSample,
+    sample: source.isSample,
     timesAreUtc: true,
-    matched: rows.length,
-    returned: Math.min(rows.length, limit),
-    checks: rows.slice(0, limit).map(compact),
+    matched: matched.length,
+    returned: Math.min(matched.length, limit),
+    checks: matched.slice(0, limit).map((c) => compact(c, pallets)),
   };
 }
 
-/** Everything saved for one check, including its measurements. Null if there is no such check. */
-export async function getCheck(store: ResultsStore, id: string) {
-  const r = await store.getResult(id);
-  return r ? { sample: store.isSample, timesAreUtc: true, check: r } : null;
+/** Everything saved for one check. Null if there is no such check. */
+export async function getCheck(source: LineSource, id: string) {
+  const c = await source.getCheck(id);
+  if (!c) return null;
+  const pallet = c.palletId ? await source.getPallet(c.palletId) : null;
+  return {
+    sample: source.isSample,
+    timesAreUtc: true,
+    check: { ...c, stage: stageOf(c.kind, pallet?.flow ?? null), pallet: pallet ? { id: pallet.id, label: pallet.label, flow: pallet.flow } : null },
+  };
 }
 
-/** All pallets, newest first, with how many checks passed, failed or need review on each. */
-export async function listPallets(store: ResultsStore) {
-  const [pallets, results] = await Promise.all([store.listPallets(), store.listResults()]);
+/** All pallets, newest first, with how many of their checks passed, failed or need review. */
+export async function listPallets(source: LineSource) {
+  const [pallets, checks] = await Promise.all([source.listPallets(), source.listChecks()]);
   return {
-    sample: store.isSample,
+    sample: source.isSample,
     timesAreUtc: true,
     pallets: pallets.map((p) => {
-      const s = summarize(results.filter((r) => r.palletId === p.id));
-      return { ...p, status: p.finishedAt ? "finished" : "in progress", checks: s.total, pass: s.pass, fail: s.fail, review: s.review };
+      const s = summarize(checks.filter((c) => c.palletId === p.id));
+      return {
+        ...p,
+        status: p.finishedAt ? "finished" : "in progress",
+        checks: s.total,
+        pass: s.pass,
+        fail: s.fail,
+        review: s.review,
+      };
     }),
   };
 }
 
 /**
- * The per-pallet map: for each layer, which case went in which slot and how its checks went,
- * plus the cases rejected before stacking. Null if there is no such pallet.
+ * The per-pallet map: the pallet's checks in the order they happen (building: cases, layers, the
+ * finished pallet; breaking down: the incoming pallet, layers, cases), each layer with its checks
+ * and the problems found in its slots. Null if there is no such pallet.
  */
-export async function palletReport(store: ResultsStore, palletId: string) {
-  const pallet = await store.getPallet(palletId);
+export async function palletReport(source: LineSource, ref: string) {
+  const pallet = await findPallet(source, ref);
   if (!pallet) return null;
-  const results = await store.listResults({ palletId });
-  const sku = await store.getSku(pallet.skuId);
-  const cases = results.filter((r): r is CaseCheck => r.kind === "case");
-  const layerChecks = results.filter((r): r is LayerCheck => r.kind === "layer");
-  const caseById = new Map(cases.map((c) => [c.id, c]));
-  const layers = [...new Set(cases.filter((c) => c.placedAt).map((c) => c.placedAt!.layer))].toSorted((a, b) => a - b);
-  const palletCheck = results.find((r) => r.kind === "pallet") ?? null;
-
+  const checks = (await source.listChecks({ palletId: pallet.id })).toSorted(
+    (a, b) => stageOrder(a.kind, pallet.flow) - stageOrder(b.kind, pallet.flow) || a.capturedAt.localeCompare(b.capturedAt),
+  );
+  const row = (c: LineCheck) => ({
+    id: c.id,
+    kind: c.kind,
+    stage: stageOf(c.kind, pallet.flow),
+    verdict: c.verdict,
+    capturedAt: c.capturedAt,
+    summary: c.summary,
+    /** Which saved picture to show: the photo with what was found drawn on it, the photo, or none. */
+    picture: c.hasOverlay ? ("found" as const) : c.hasPhoto ? ("photo" as const) : null,
+    findings: c.findings.map(findingRow),
+  });
+  const layers = [...new Set(checks.map((c) => c.layer).filter((l): l is number => l !== null))].toSorted((a, b) => a - b);
+  const s = summarize(checks);
   return {
-    sample: store.isSample,
+    sample: source.isSample,
     timesAreUtc: true,
     pallet: { ...pallet, status: pallet.finishedAt ? "finished" : "in progress" },
-    sku,
-    summary: (({ total, pass, fail, review }) => ({ total, pass, fail, review }))(summarize(results)),
+    summary: { total: s.total, pass: s.pass, fail: s.fail, review: s.review, byReason: s.byReason },
     layers: layers.map((layer) => {
-      const lc = layerChecks.find((l) => l.layer === layer) ?? null;
-      const placed = cases.filter((c) => c.placedAt?.layer === layer).toSorted((a, b) => a.placedAt!.slot - b.placedAt!.slot);
-      return {
-        layer,
-        layerCheck: lc ? { id: lc.id, verdict: lc.verdict, findings: lc.findings.map(findingRow) } : null,
-        slots: placed.map((c) => ({
-          slot: c.placedAt!.slot,
-          caseId: c.id,
-          caseVerdict: c.verdict,
-          caseFindings: c.findings.map((f) => f.code),
-          ...(lc ? (({ dxMm, dyMm, rotationDeg }) => ({ dxMm: Math.round(dxMm), dyMm: Math.round(dyMm), rotationDeg: Math.round(rotationDeg * 10) / 10 }))(
-            lc.slots.find((s) => s.caseId === c.id) ?? { dxMm: 0, dyMm: 0, rotationDeg: 0 },
-          ) : {}),
-        })),
-      };
+      const here = checks.filter((c) => c.layer === layer);
+      const slotProblems = here
+        .filter((c) => c.kind === "layer")
+        .flatMap((c) => c.findings.filter((f) => f.slot !== undefined).map((f) => ({ slot: f.slot!, ...findingRow(f) })))
+        .toSorted((a, b) => a.slot - b.slot);
+      return { layer, checks: here.map(row), slotProblems };
     }),
-    rejectedBeforeStacking: cases
-      .filter((c) => !c.placedAt)
-      .map((c) => ({ caseId: c.id, capturedAt: c.capturedAt, findings: c.findings.map(findingRow) })),
-    palletCheck: palletCheck ? { id: palletCheck.id, verdict: palletCheck.verdict, findings: palletCheck.findings.map(findingRow) } : null,
-    unknownCaseIds: layerChecks.flatMap((l) => l.slots.map((s) => s.caseId)).filter((id): id is string => !!id && !caseById.has(id)),
+    /** Checks with no layer: cases checked on their own, and pallet-side photos. */
+    otherChecks: checks.filter((c) => c.layer === null).map(row),
   };
 }
 
 /** Checks, failures and reviews per hour (UTC), to spot when problems cluster. */
-export async function problemsByHour(store: ResultsStore, args: TimeRange & { kind?: CheckKind } = {}) {
-  const inRange = timeFilter(args);
-  const rows = (await store.listResults({ kind: args.kind })).filter(inRange);
-  const buckets = new Map<string, CheckResult[]>();
-  for (const r of rows) {
-    const hour = `${r.capturedAt.slice(0, 13)}:00:00Z`;
-    buckets.set(hour, [...(buckets.get(hour) ?? []), r]);
+export async function problemsByHour(source: LineSource, args: TimeRange & { kind?: CheckKind } = {}) {
+  const range = checkedRange(args);
+  const rows = await source.listChecks({ kind: args.kind, ...range });
+  const buckets = new Map<string, LineCheck[]>();
+  for (const c of rows) {
+    const hour = `${c.capturedAt.slice(0, 13)}:00:00Z`;
+    buckets.set(hour, [...(buckets.get(hour) ?? []), c]);
   }
   return {
-    sample: store.isSample,
+    sample: source.isSample,
     timesAreUtc: true,
     hours: [...buckets]
       .toSorted(([a], [b]) => a.localeCompare(b))
-      .map(([hourStart, rs]) => {
-        const s = summarize(rs);
+      .map(([hourStart, cs]) => {
+        const s = summarize(cs);
         return { hourStart, checks: s.total, fail: s.fail, review: s.review, topReasons: s.byReason.slice(0, 3) };
       }),
   };

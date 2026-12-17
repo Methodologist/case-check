@@ -3,13 +3,13 @@
  * - hosted: src/app/api/mcp/route.ts (Streamable HTTP), added to Claude as a custom connector;
  * - local: mcp/server.ts (stdio), for development against the sample data.
  *
- * Read-only by design: every tool calls a read function in ./tools, and the results store behind
- * them has no write methods. When the database is connected, the store also uses a database role
- * that can only SELECT.
+ * Read-only by design: every tool calls a read function in ./tools, and the LineSource behind them
+ * has no write methods. With an access key the hosted route reads the key owner's real saved
+ * checks; without one, the generated sample shift.
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { ResultsStore } from "../results/store";
+import type { LineSource } from "../records/types";
 import {
   CHECK_KINDS,
   FINDING_CODES,
@@ -23,9 +23,13 @@ import {
   VERDICTS,
 } from "./tools";
 
-const INSTRUCTIONS = `Read-only access to camera check results from a packing line: each case is checked before
-stacking (tape, bulge, size, label, damage), each pallet layer from above, and each finished pallet.
-- When a result has "sample": true, the data is SIMULATED. Say so in your answer.
+const INSTRUCTIONS = `Read-only access to camera check results from a palletizing or depalletizing line. Pallets are
+either built (each case checked before stacking, each layer after placing, the finished pallet's sides)
+or broken down (the incoming pallet's sides on arrival, each layer before picking, each case after
+picking). Each check has a "stage" saying which. Findings cover damage, cases out of line, turned or
+shifted, gaps, overhang and lean.
+- When a result has "sample": true, the data is SIMULATED. Say so in your answer. "sample": false means
+  real checks saved from the camera.
 - All times are UTC (ISO 8601). Convert to the user's local time when you answer, and pass UTC to tools.
 - For "last night" or "today", first call line_summary with no arguments: "dataAvailable" shows which
   times have data. If the requested time has none, say so and mention the times that do.
@@ -57,7 +61,7 @@ async function run(fn: () => Promise<unknown>, notFound?: string) {
 }
 
 /** A new MCP server over the given store. Cheap to create: the hosted route makes one per request. */
-export function createMcpServer(store: ResultsStore) {
+export function createMcpServer(store: LineSource) {
   const server = new McpServer({ name: "case-check", version: "0.1.0" }, { instructions: INSTRUCTIONS });
 
   server.registerTool(
@@ -81,7 +85,7 @@ export function createMcpServer(store: ResultsStore) {
         ...range,
         kind,
         verdict: z.enum(VERDICTS).optional().describe("fail = rejected, review = a person should look"),
-        palletId: z.string().optional().describe("e.g. P-1001"),
+        pallet: z.string().max(100).optional().describe("A pallet's label (e.g. P-1001) or id"),
         finding: z.enum(FINDING_CODES).optional().describe("Only checks with this finding"),
         limit: z.number().int().min(1).max(MAX_LIST).optional().describe("How many to return (default 20)"),
       },
@@ -94,8 +98,8 @@ export function createMcpServer(store: ResultsStore) {
     "get_check",
     {
       title: "Get one check",
-      description: "Everything saved for one check: verdict, findings, measurements (mm, degrees, damage score), photo info and where the case was placed.",
-      inputSchema: { id: z.string().describe("Check id from another tool, e.g. c-1001-007") },
+      description: "Everything saved for one check: stage, verdict, the checks' own summary, findings with plain-language details, its pallet, and what was measured.",
+      inputSchema: { id: z.string().max(100).describe("Check id from another tool") },
       annotations: readOnly,
     },
     async ({ id }) => run(() => getCheck(store, id), `No check with id "${id}". Use list_checks to find ids.`),
@@ -105,7 +109,7 @@ export function createMcpServer(store: ResultsStore) {
     "list_pallets",
     {
       title: "List pallets",
-      description: "All pallets, newest first, with status (finished or in progress) and pass/fail/review counts for their checks.",
+      description: "All pallets, newest first, with whether each was built or broken down, its status (finished or in progress) and pass/fail/review counts for its checks.",
       annotations: readOnly,
     },
     async () => run(() => listPallets(store)),
@@ -116,11 +120,11 @@ export function createMcpServer(store: ResultsStore) {
     {
       title: "Pallet map",
       description:
-        "The per-pallet map: for each layer, which case is in which slot with its verdict and findings, the layer check, cases rejected before stacking, and the finished-pallet check.",
-      inputSchema: { palletId: z.string().describe("e.g. P-1001; use list_pallets to find ids") },
+        "The per-pallet map: the pallet's checks in the order they happen, each layer with its checks and the problems found in its slots, and the checks not tied to a layer (single cases, pallet sides).",
+      inputSchema: { pallet: z.string().max(100).describe("A pallet's label (e.g. P-1001) or id; use list_pallets to find them") },
       annotations: readOnly,
     },
-    async ({ palletId }) => run(() => palletReport(store, palletId), `No pallet "${palletId}". Use list_pallets to find ids.`),
+    async ({ pallet }) => run(() => palletReport(store, pallet), `No pallet "${pallet}". Use list_pallets to find them.`),
   );
 
   server.registerTool(

@@ -1,0 +1,43 @@
+name: Shift report
+
+# Emails the shift report at the end of each 8-hour shift. Amplify has no scheduler, so this
+# calls the app's report endpoint with an access key made on its settings page.
+# Needs two repository secrets: CASE_CHECK_URL (the site, e.g. https://example.amplify.app) and
+# CASE_CHECK_KEY (the access key). Optional repository variable SHIFT_TIMEZONE (default UTC).
+# Without the secrets the job does nothing.
+
+on:
+  schedule:
+    # 03:00, 11:00 and 19:00 UTC. Change to your shift ends; GitHub may run a few minutes late.
+    - cron: "0 3,11,19 * * *"
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: Hours to cover
+        default: "8"
+
+permissions: {}
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CASE_CHECK_URL: ${{ secrets.CASE_CHECK_URL }}
+      CASE_CHECK_KEY: ${{ secrets.CASE_CHECK_KEY }}
+      HOURS: ${{ inputs.hours || '8' }}
+      TZ_NAME: ${{ vars.SHIFT_TIMEZONE || 'UTC' }}
+    steps:
+      - name: Send the report
+        run: |
+          if [ -z "$CASE_CHECK_URL" ] || [ -z "$CASE_CHECK_KEY" ]; then
+            echo "CASE_CHECK_URL or CASE_CHECK_KEY isn't set; nothing to do."
+            exit 0
+          fi
+          case "$HOURS" in (*[!0-9]*|'') echo "hours must be a number"; exit 1;; esac
+          body=$(jq -n --argjson hours "$HOURS" --arg tz "$TZ_NAME" '{hours: $hours, timeZone: $tz}')
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            -X POST "${CASE_CHECK_URL%/}/api/v1/reports" \
+            -H "Authorization: Bearer $CASE_CHECK_KEY" \
+            -H "Content-Type: application/json" \
+            -d "$body"

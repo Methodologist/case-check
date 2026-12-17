@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSample, outerSlots, seededRandom } from "./sample";
-import { filterResults, sampleStore } from "./store";
+import { sampleSource } from "../records/sample-source";
 import { summarize } from "./summary";
 import { combine } from "./judge";
 import type { CaseCheck, LayerCheck } from "./types";
@@ -76,16 +76,17 @@ describe("outerSlots", () => {
   });
 });
 
-describe("store", () => {
-  it("lists newest first and filters", async () => {
-    const store = sampleStore();
-    const all = await store.listResults();
+describe("sampleSource", () => {
+  it("lists newest first, filters, and labels every pallet as built", async () => {
+    const source = sampleSource();
+    const all = await source.listChecks();
     expect(all[0].capturedAt >= all[all.length - 1].capturedAt).toBe(true);
-    const failedLayers = await store.listResults({ kind: "layer", verdict: "fail" });
-    expect(failedLayers.every((r) => r.kind === "layer" && r.verdict === "fail")).toBe(true);
-    expect(await store.listResults({ limit: 5 })).toHaveLength(5);
-    expect(await store.getResult("nope")).toBeNull();
-    expect(filterResults([], { palletId: "P-1" })).toEqual([]);
+    const failedLayers = await source.listChecks({ kind: "layer", verdict: "fail" });
+    expect(failedLayers.every((c) => c.kind === "layer" && c.verdict === "fail")).toBe(true);
+    expect(await source.getCheck("nope")).toBeNull();
+    expect(await source.listChecks({ palletId: "P-1" })).toEqual([]);
+    expect((await source.listPallets()).every((p) => p.flow === "build" && p.label === p.id)).toBe(true);
+    expect(all.every((c) => c.sample)).toBe(true);
   });
 });
 

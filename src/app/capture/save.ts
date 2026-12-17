@@ -4,7 +4,7 @@
  */
 import { worst } from "@/components/verdict";
 import type { SavedCheckInput } from "@/lib/checks/saved";
-import type { Area, CheckKind, Finding } from "@/lib/results/types";
+import type { Area, CheckKind, Finding, Verdict } from "@/lib/results/types";
 import type { PhotoCheck } from "./capture-client";
 
 export interface Shrunk {
@@ -44,8 +44,18 @@ function clampArea(a: Area): Area {
   return { x, y, w: clamp01(Math.min(a.w, 1 - x)), h: clamp01(Math.min(a.h, 1 - y)) };
 }
 
+/**
+ * One verdict for the photo: the worst of the checks that ran. If none ran nothing was checked, so
+ * a person should look; a damage check that failed or wasn't on the server leaves the cases
+ * unlooked-at, so review too. The camera page's stack light uses the same answer.
+ */
+export function overallVerdict(check: PhotoCheck): Verdict {
+  const n = check.result.cartons.length;
+  return worst(check.orientation?.verdict, check.damage?.verdict, n > 0 && !check.damage && check.damageNote ? "review" : null) ?? "review";
+}
+
 export function toSavedInput(
-  shot: { kind: CheckKind; layer: number | null; takenAt: string; auto: boolean },
+  shot: { kind: CheckKind; layer: number | null; takenAt: string; auto: boolean; palletId?: string | null },
   check: PhotoCheck,
   photo: { width: number; height: number },
 ): SavedCheckInput {
@@ -65,12 +75,11 @@ export function toSavedInput(
   return {
     kind: shot.kind,
     layer: shot.kind === "layer" ? shot.layer : null,
-    // The worst of the checks that ran; if none ran nothing was checked, so a person should look.
-    // A damage check that failed or wasn't on the server leaves the cases unlooked-at: review too.
-    verdict: worst(orientation?.verdict, damage?.verdict, n > 0 && !damage && damageNote ? "review" : null) ?? "review",
+    verdict: overallVerdict(check),
     summary: summary.slice(0, 2000),
     casesFound: n,
     capturedAt: shot.takenAt,
+    palletId: shot.palletId ?? null,
     findings: findings.slice(0, 200),
     details: {
       basis: orientation?.basis ?? null,

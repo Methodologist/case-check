@@ -1,5 +1,12 @@
 /** Numbers for the dashboard, worked out from a list of results. */
-import type { CheckKind, CheckResult, FindingCode } from "./types";
+import type { CheckKind, FindingCode, Verdict } from "./types";
+
+/** What a summary needs from a check: both saved checks and sample results have it. */
+export interface Summarizable {
+  kind: CheckKind;
+  verdict: Verdict;
+  findings: readonly { code: FindingCode }[];
+}
 
 export interface Summary {
   total: number;
@@ -13,7 +20,7 @@ export interface Summary {
   byReason: { code: FindingCode; count: number }[];
 }
 
-export function summarize(results: readonly CheckResult[]): Summary {
+export function summarize(results: readonly Summarizable[]): Summary {
   const s: Summary = {
     total: results.length,
     pass: 0,

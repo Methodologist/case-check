@@ -6,7 +6,16 @@ import { LIMITS, overLimit } from "@/lib/results/judge";
 import { layerPattern, PATTERNS } from "@/lib/results/patterns";
 import type { CheckKind, Finding, Verdict } from "@/lib/results/types";
 import type { Point } from "@/lib/scale";
-import { assessAim, stepAutoCapture, type AutoCaptureState, type SeenMarker } from "@/lib/vision/aim";
+import {
+  assessAim,
+  FIXED_CAMERA_START,
+  stepAutoCapture,
+  stepFixedCamera,
+  type AutoCaptureState,
+  type FixedCameraState,
+  type SeenMarker,
+} from "@/lib/vision/aim";
+import { signalOf } from "@/lib/records/export";
 import { detectCartons, loadCartonModel, ModelMissingError, type CartonResult } from "@/lib/vision/carton-model";
 import type { Box } from "@/lib/vision/carton-seg";
 import { analyzeImage, preloadOpenCv } from "@/lib/vision/cv-client";
@@ -19,7 +28,9 @@ import { caseAt, centroid, inputPixelPx, measureCase, MIN_FILL, touchesEdge, typ
 import { AimChecklist, AimOverlay } from "./aim-overlay";
 import { CartonOverlay } from "./carton-overlay";
 import { checkDamage } from "./damage-check";
-import { canvasJpeg, shrinkJpeg, toSavedInput } from "./save";
+import { PalletPicker } from "./pallet-picker";
+import type { LinePallet } from "@/lib/records/types";
+import { canvasJpeg, overallVerdict, shrinkJpeg, toSavedInput } from "./save";
 import { useAimAssist } from "./use-aim-assist";
 import { SAVED_PHOTO_SIDE } from "@/lib/checks/saved";
 import { CheckBadge } from "@/components/verdict";
@@ -125,7 +136,14 @@ interface Shot {
   /** The photo file, kept so it can be saved. */
   blob: Blob;
   save: SaveState;
+  /** The pallet picked when the photo was taken, if any. */
+  palletId: string | null;
+  /** Taken by the fixed camera while signed in: saved as soon as it's checked and drawn. */
+  autoSave: boolean;
 }
+
+/** A fixed camera runs unattended: keep only this many photos on the page so memory stays flat. */
+const FIXED_KEEP = 20;
 
 type SaveState = { status: "idle" } | { status: "saving" } | { status: "saved"; id: string } | { status: "error"; message: string };
 
@@ -438,6 +456,11 @@ export function CaptureClient() {
   const [markerMm, setMarkerMm] = useState(DEFAULT_MARKER_MM);
   const [autoCapture, setAutoCapture] = useState(false);
   const [layerNo, setLayerNo] = useState(1);
+  const [pallet, setPallet] = useState<LinePallet | null>(null);
+  const [fixed, setFixed] = useState(false);
+  const fixedRef = useRef<FixedCameraState>(FIXED_CAMERA_START);
+  /** Shots already sent by auto-save, so a redraw doesn't save twice. */
+  const autoSavedRef = useRef(new Set<number>());
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const nextId = useRef(1);
@@ -509,8 +532,21 @@ export function CaptureClient() {
     const shotKind = kind;
     const shotMarkerMm = markerMm;
     const shotLayer = layerNo;
+    const shotPallet = pallet?.id ?? null;
+    const autoSave = auto && fixed && !!session?.signedIn;
     const url = URL.createObjectURL(blob);
     urlsRef.current.push(url);
+    // Unattended, drop the oldest photos (never one still saving) so the page doesn't grow forever.
+    const dropped = new Set<number>();
+    if (fixed) {
+      for (const old of shotsRef.current.slice(FIXED_KEEP - 1)) {
+        if (old.save.status === "saving") continue;
+        dropped.add(old.id);
+        URL.revokeObjectURL(old.url);
+        overlaysRef.current.delete(old.id);
+        autoSavedRef.current.delete(old.id);
+      }
+    }
     setShots((s) => [
       {
         id,
@@ -524,8 +560,10 @@ export function CaptureClient() {
         check: { status: "checking" },
         blob,
         save: { status: "idle" },
+        palletId: shotPallet,
+        autoSave,
       },
-      ...s,
+      ...(dropped.size ? s.filter((x) => !dropped.has(x.id)) : s),
     ]);
     try {
       // from-image: turn phone photos upright using their EXIF orientation, as the <img> does.
@@ -564,17 +602,26 @@ export function CaptureClient() {
     canvas.toBlob((b) => b && void addShot(b, canvas.width, canvas.height, auto), "image/jpeg", 0.9);
   }
 
-  // Auto-capture: once everything has stayed lined up for a moment, take the photo.
+  // Auto-capture: once everything has stayed lined up for a moment, take the photo. A fixed
+  // camera takes one per case: it waits for the case to leave before the next can fire.
   const takePhotoRef = useRef(takePhoto);
+  const shotsRef = useRef(shots);
   useEffect(() => {
     takePhotoRef.current = takePhoto;
+    shotsRef.current = shots;
   });
   useEffect(() => {
-    const ready = autoCapture && !!aim?.ready;
-    const step = stepAutoCapture(autoRef.current, ready, performance.now());
+    const now = performance.now();
+    if (fixed) {
+      const step = stepFixedCamera(fixedRef.current, !!aim?.ready, now);
+      fixedRef.current = step.state;
+      if (step.fire) takePhotoRef.current(true);
+      return;
+    }
+    const step = stepAutoCapture(autoRef.current, autoCapture && !!aim?.ready, now);
     autoRef.current = step.state;
     if (step.fire) takePhotoRef.current(true);
-  }, [aim, autoCapture]);
+  }, [aim, autoCapture, fixed]);
 
   function fromFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -654,6 +701,8 @@ export function CaptureClient() {
           </p>
         </fieldset>
 
+        <PalletPicker signedIn={!!session?.signedIn} kind={kind} pallet={pallet} onChange={setPallet} />
+
         <section className="flex flex-col gap-3">
           <div
             className={`relative overflow-hidden rounded-lg bg-zinc-900 ring-4 transition-colors ${
@@ -670,6 +719,7 @@ export function CaptureClient() {
             )}
           </div>
           {live && <AimChecklist checks={aim?.checks ?? []} ready={!!aim?.ready} error={liveError} />}
+          {shots[0] && <StackLight shot={shots[0]} />}
           <div className="flex flex-wrap items-center gap-2">
             {live ? (
               <>
@@ -697,9 +747,25 @@ export function CaptureClient() {
           </div>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
             <label className="flex items-center gap-2">
-              <input type="checkbox" checked={autoCapture} onChange={(e) => setAutoCapture(e.target.checked)} />
+              <input type="checkbox" checked={autoCapture || fixed} disabled={fixed} onChange={(e) => setAutoCapture(e.target.checked)} />
               Take the photo automatically when everything is lined up
             </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={fixed}
+                onChange={(e) => {
+                  fixedRef.current = FIXED_CAMERA_START;
+                  setFixed(e.target.checked);
+                }}
+              />
+              Fixed camera: one photo per case as it arrives{session?.signedIn ? ", saved straight away" : ""}
+            </label>
+            {fixed && session?.signedIn && (
+              <Link href={pallet ? `/line?pallet=${encodeURIComponent(pallet.id)}` : "/line"} target="_blank" className="underline">
+                Show the signal on another screen
+              </Link>
+            )}
             <label className="flex items-center gap-2">
               Printed marker size
               <input
@@ -753,7 +819,13 @@ export function CaptureClient() {
                 <ShotView
                   shot={s}
                   label={`${MODES.find((m) => m.kind === s.kind)!.label} photo ${s.id}`}
-                  onDrawn={(c) => overlaysRef.current.set(s.id, c)}
+                  onDrawn={(c) => {
+                    overlaysRef.current.set(s.id, c);
+                    if (s.autoSave && !autoSavedRef.current.has(s.id)) {
+                      autoSavedRef.current.add(s.id);
+                      void saveShot(s);
+                    }
+                  }}
                 />
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <ShotSummary shot={s} />
@@ -775,6 +847,27 @@ export function CaptureClient() {
           tape and label checks are not built yet.
         </p>
       </section>
+    </div>
+  );
+}
+
+const LIGHT = {
+  PASS: { text: "PASS", note: "Carry on", ring: "bg-good text-black" },
+  HOLD: { text: "HOLD", note: "A person should look first", ring: "bg-amber-400 text-black" },
+  REJECT: { text: "REJECT", note: "Take it off the line", ring: "bg-critical text-white" },
+} as const;
+
+/** The newest photo's verdict as a line signal, big enough to read from a few metres away. */
+function StackLight({ shot }: { shot: Shot }) {
+  if (shot.check.status === "error") return null;
+  const light = shot.check.status === "done" ? LIGHT[signalOf(overallVerdict(shot.check.check))] : null;
+  return (
+    <div role="status" aria-live="polite" className={`flex items-center justify-between gap-3 rounded-lg px-4 py-3 ${light ? light.ring : "bg-zinc-800 text-zinc-300"}`}>
+      <span className="text-2xl font-bold tracking-wide">{light ? light.text : "Checking…"}</span>
+      <span className="text-sm">
+        {light ? light.note : ""}
+        {shot.save.status === "saved" ? " · saved" : shot.save.status === "saving" ? " · saving…" : shot.save.status === "error" ? " · not saved" : ""}
+      </span>
     </div>
   );
 }

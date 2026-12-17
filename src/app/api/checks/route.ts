@@ -4,10 +4,13 @@
  *   photo   the photo as taken, a JPEG shrunk on the phone
  *   found   optional: the photo with what the checks found drawn on it, a JPEG
  * The pictures go to the private photo bucket, then the row goes in as the signed-in user, so the
- * table's row-level security makes them its owner.
+ * table's row-level security makes them its owner. A failure or review then emails the alert
+ * contacts (see lib/alerts); the answer says what happened: {"id", "alert"}.
  */
+import { notifyCheck } from "@/lib/alerts/notify";
 import { deletePhotos, photosConfigured, putPhoto } from "@/lib/backend/photos";
 import { getSignedIn } from "@/lib/backend/server";
+import { siteUrl } from "@/lib/backend/site";
 import { MAX_PHOTO_BYTES, photoKeys, savedCheckInput } from "@/lib/checks/saved";
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -76,6 +79,7 @@ export async function POST(request: Request) {
       overlay_key: found ? keys.found : null,
       photo_width: c.photoWidth,
       photo_height: c.photoHeight,
+      pallet_id: c.palletId,
     })
     .select("id")
     .single();
@@ -84,5 +88,9 @@ export async function POST(request: Request) {
     console.error("save check: insert failed", error);
     return json(502, { error: "The check couldn't be saved. Try again." });
   }
-  return json(201, { id: (data as { id: string }).id });
+  const id = (data as { id: string }).id;
+  // Email anyone who should hear about a failure. Done before answering (not after the response)
+  // because the host may stop the function once it has answered; it never throws.
+  const alert = c.verdict === "pass" ? "skip" : await notifyCheck(user.db, id, siteUrl(request));
+  return json(201, { id, alert });
 }

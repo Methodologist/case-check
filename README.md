@@ -1,4 +1,4 @@
-# Case check: camera inspection for shipping cases before and after palletizing
+# Case check: camera inspection for automated palletizing and depalletizing lines
 
 [![CI](https://github.com/Methodologist/case-check/actions/workflows/ci.yml/badge.svg)](https://github.com/Methodologist/case-check/actions/workflows/ci.yml)
 
@@ -6,27 +6,67 @@
 > It follows on from [casting-defect-inspection](https://github.com/Methodologist/casting-defect-inspection),
 > which compared Amazon Rekognition with a locally fine-tuned ResNet-18 CNN for pass/fail visual inspection.
 
-At the end of a packing line, cases are erected, filled, taped and stacked onto pallets. A seal check
-may confirm the tape is there, but nothing records whether a case is crushed, its label is missing, or it
-was stacked crooked, and a bad case can end up buried in the middle of a pallet. This project uses a
-**phone camera** to check each case where the problem is visible, and saves every result with a photo so
-the line's quality can be reviewed afterwards.
+Robot cells build pallets from cases at the end of a packing line, and break incoming pallets back down
+into cases at the start of the next process. This project checks the cases and pallets on both sides
+with a camera, and saves every result with a photo so the line's quality can be reviewed afterwards. A
+**phone camera** stands in for the cameras that would be mounted on the cell.
+
+## Objective
+
+Palletizing and depalletizing cells are usually automated one machine at a time, with software that
+collects line data. The checks these lines already have each look at one property of a case: the tape, the
+barcode, the label, sometimes the weight or the fill. What is usually missing is any check of the case's
+**physical condition** and of **where it actually ended up**, and a **quality record that follows each case
+and each pallet**:
+
+- **Building pallets:** a crushed or torn case is stacked like any other, because nothing looks at its
+  condition. The palletizer places cases to a recipe but doesn't confirm where each one ended up, so a
+  turned case, a gap or a case hanging over the edge is found by hand, if at all, once it is buried in a
+  full pallet. The finished pallet leaves without a look at lean, shifted layers or labels facing out.
+- **Breaking pallets down:** vision in these cells, where there is any, finds the next case to pick; it
+  doesn't judge the pallet. Cells that pick from a fixed pattern assume every case is where the pattern
+  says. A pallet that arrives leaning, with a shifted layer or a crushed case is found out when a pick goes
+  wrong, and there is no record of what it looked like when it arrived.
+- **On both sides:** when a check fails, the cell sounds an alarm or sends the case down a reject lane, but
+  nothing keeps which case it was, why, or what it looked like. Line data counts cases, alarms and
+  downtime, and at best how many were rejected, but not the reasons or a picture.
+
+The aim is to fill that gap without replacing anything already on the line:
+
+1. **Check what nothing else checks:** each case's condition, where each case sits in each layer, and the
+   sides of a pallet, whether it is being built or broken down.
+2. **Keep a record:** every result with its photo, its reason and the time, tied to its pallet and its
+   place in the pallet.
+3. **Make the record useful:** tell the right person when something fails, report each shift, and let
+   anyone ask in plain words, for example "how did the line run last night, and why were cases rejected?".
+
+Existing checks stay. Tape, barcode and weight checks keep doing their jobs; the camera covers condition
+and placement, which they can't see, and its record could hold their failures too.
 
 ## Planned checks
 
+**Building a pallet**
+
 1. **Each case before stacking** (the live demo, one real box):
-   - tape centred on the seam, straight, not wrinkled, edges down
-   - top not bulging from overfilling
+   - visible damage, from a small trained model (crushed, torn, dented; experimental until scored on our
+     own photos)
    - size matches the expected product, measured in millimetres using one printed ArUco marker
-   - label present, barcode readable, and which side it is on
-   - visible damage, from a small trained model (the least reliable part, marked experimental)
+   - where a line has no such check already: tape centred and flat, top not bulging, label present
 2. **Each layer from above** (a few boxes on a sheet with printed corner markers): every case in its planned
    slot, not rotated or shifted, no gaps, nothing overhanging the pallet edge.
 3. **The finished pallet** (a photo of each side): cases lined up in rows, none turned or sticking out, no
    shifted layer; later, outer labels facing out.
 
-Every result is stored with its photo, reason and time. Because the pallet pattern and stacking order are
-known, the results build a **per-pallet map**: which case went where, and whether it passed.
+**Breaking a pallet down**
+
+4. **The incoming pallet** (a photo of each side, the same check as 3): leaning or shifted layers and
+   damaged cases, recorded on arrival, before the robot starts.
+5. **Each layer from above before it is picked** (the same check as 2): every case where the pattern says,
+   none missing, turned or shifted, so the robot isn't sent to pick a case that isn't there.
+6. **Each case after it is picked** (the same damage check as 1), before it goes into the next process.
+
+Every result is stored with its photo, reason and time. Because the pallet pattern and the stacking or
+picking order are known, the results build a **per-pallet map**: which case was where, and whether it passed.
 
 ## How it works
 
@@ -72,13 +112,59 @@ known, the results build a **per-pallet map**: which case went where, and whethe
 - [x] Pallet side check: rows of case fronts, gaps, turned end cases, and a grid fit that leaves out the
       pallet, the floor and boxes not resting on the load (`src/lib/vision/stack-grid.ts`)
 - [x] Every check saved with its photo, behind sign-in; the dashboard totals real saved checks only
-- [x] Read-only assistant tools and an MCP server (`/api/mcp`), on generated sample data for now
 - [x] **Damage check**: a small second model judges each case the carton model finds, shown as its own
       badge next to alignment, with a heatmap on flagged cases (below; experimental until scored on our photos)
-- [ ] Tape, bulge and label checks
-- [ ] Fine-tune the carton model on our own photos, and score the checks on 20 to 30 of them
-- [ ] Assistant on the real saved checks, once it has sign-in
-- [ ] Per-pallet map: which case went where, and whether it passed
+- [x] Case outlines drawn tight to each case's edges, following the photo's perspective
+- [x] **Pallets**, built or broken down: start one on the camera page and each saved check belongs to it.
+      The pallet page lays its checks out in line order (building: cases, layers, finished pallet; breaking
+      down: incoming pallet, layers before picking, cases after) with the slots that had problems
+- [x] **Assistant on the real records**: read-only MCP tools (`/api/mcp`) on the saved checks, with an
+      access key made on the settings page (sample data without one). Keys are stored only as a hash
+- [x] **Alert emails**: a failed check (or one to review, per person) emails its photo and reasons; further
+      problems on the same pallet within 10 minutes are held and listed in the next email. Every alert is
+      logged. Sending is off until an SES sender is set (see Alerts below)
+- [x] **Shift reports** from a fixed template (`/reports`), emailed on a schedule by a GitHub Actions job
+- [x] **Read API and CSV export** (`/api/v1/...`) so line data can show the reasons and photos behind
+      its reject counts
+- [x] **Line signal** (simulated reject): PASS, HOLD, REJECT or IDLE from `/api/v1/signal`, a stack light on
+      the camera page and a full-screen one at `/line`
+- [x] **Fixed-camera mode**: a phone on a stand photographs each case once as it arrives, saves it, and waits
+      for it to leave before the next
+
+Still to add, most important first:
+
+- [ ] Outer labels facing out on the finished pallet
+- [ ] Fine-tune the carton and damage models on our own photos, and score the checks on 20 to 30 of them
+- [ ] Lower priority, as lines often check these already: tape and seal, bulging tops, label presence and
+      barcode
+
+## Reading the records from other systems
+
+Make an access key on the settings page, then send it as `Authorization: Bearer <key>`. A signed-in
+browser can call the same routes without one. All are read-only and return only the key owner's records.
+
+| Route | What it returns |
+| --- | --- |
+| `GET /api/v1/checks` | Checks, newest first. Filters: `kind`, `verdict`, `pallet` (id or label), `from`, `to` (ISO 8601), `limit`; `format=csv` for a spreadsheet |
+| `GET /api/v1/checks/<id>` | One check with everything measured |
+| `GET /api/v1/checks/<id>/photo`, `.../found` | The photo, or the photo with what was found drawn on it (JPEG) |
+| `GET /api/v1/pallets` | Pallets with their pass, review and fail counts |
+| `GET /api/v1/pallets/<id or label>` | The pallet's checks in line order, layer by layer |
+| `GET /api/v1/signal` | The newest check as `PASS`, `HOLD`, `REJECT`, or `IDLE` when nothing is newer than `maxAge` seconds (default 120). `pallet` and `kind` narrow it |
+| `GET /api/v1/reports?hours=12` | The shift report as JSON; `POST` with `{"hours": 8, "timeZone": "..."}` emails it |
+| `POST /api/mcp` | The assistant tools (MCP), for Claude Code or Claude Desktop; setup is on the settings page |
+
+The signal is a prototype of what a line controller would read; it doesn't drive any equipment.
+
+### Alerts
+
+Alert and report emails go through Amazon SES. They stay off until the server has `ALERT_FROM_EMAIL`
+(a sender verified in SES) and permission to call `ses:SendEmail`. Until then each alert is still logged,
+as not delivered. While the AWS account is in the SES sandbox, mail only reaches verified addresses. Set
+`SITE_URL` where Amplify doesn't provide the address (the preview environment), so links in emails work.
+
+The scheduled report (`.github/workflows/shift-report.yml`) needs the repository secrets `CASE_CHECK_URL`
+and `CASE_CHECK_KEY`, and optionally the variable `SHIFT_TIMEZONE`; without them it does nothing.
 
 ## Development
 
@@ -93,8 +179,10 @@ npm run privacy    # blocks publishing private details; run before every push
 ```
 
 The dashboard shows only real checks saved from the camera page; sign in to see yours. The assistant tools
-still answer from **sample data**: one simulated night shift of three pallets, generated with a fixed seed
-(`src/lib/results/sample.ts`) and judged by the same rules as real checks.
+answer from your saved checks when called with an access key, and from **sample data** without one: one
+simulated night shift of three pallets, generated with a fixed seed (`src/lib/results/sample.ts`) and judged
+by the same rules as real checks. `npm run mcp:check` tries every tool on the sample data;
+`CASE_CHECK_KEY=<key> npm run mcp:check -- --url <site>/api/mcp` tries them on a deployed site's real records.
 
 The live camera needs a secure page: `localhost` on the computer, or the deployed `https` site on a phone.
 Over plain `http` on the local network, use the "Use the camera app" button instead.

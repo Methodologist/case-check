@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AIM_LIMITS, assessAim, AUTO_CAPTURE, stepAutoCapture, type AimReading } from "./aim";
+import { AIM_LIMITS, assessAim, AUTO_CAPTURE, FIXED_CAMERA, FIXED_CAMERA_START, stepAutoCapture, stepFixedCamera, type AimReading } from "./aim";
 
 const marker = (x: number, y: number, side = 60, stretch = 1) => ({
   id: 0,
@@ -95,5 +95,35 @@ describe("stepAutoCapture", () => {
     s = stepAutoCapture(s.state, true, 10_100 + AUTO_CAPTURE.holdMs);
     expect(s.fire).toBe(false); // still inside the cooldown
     expect(stepAutoCapture(s.state, true, 10_000 + AUTO_CAPTURE.cooldownMs).fire).toBe(true);
+  });
+});
+
+describe("stepFixedCamera", () => {
+  /** Feed readings every 100 ms; return the times it fired. */
+  function run(readings: [from: number, to: number, ready: boolean][]) {
+    let s = FIXED_CAMERA_START;
+    const fired: number[] = [];
+    for (const [from, to, ready] of readings) {
+      for (let t = from; t < to; t += 100) {
+        const step = stepFixedCamera(s, ready, t);
+        s = step.state;
+        if (step.fire) fired.push(t);
+      }
+    }
+    return fired;
+  }
+
+  it("photographs a case that stays put only once", () => {
+    expect(run([[0, 20_000, true]])).toEqual([AUTO_CAPTURE.holdMs]);
+  });
+
+  it("fires again once the case has left and the next one is lined up", () => {
+    // Readings every 100 ms: the clear stretch needs one more than clearMs / 100 to measure clearMs.
+    const gone = 5000 + FIXED_CAMERA.clearMs + 100;
+    expect(run([[0, 5000, true], [5000, gone, false], [gone, gone + 3000, true]])).toEqual([AUTO_CAPTURE.holdMs, gone + AUTO_CAPTURE.holdMs]);
+  });
+
+  it("doesn't re-arm on a flicker shorter than clearMs", () => {
+    expect(run([[0, 5000, true], [5000, 5300, false], [5300, 12_000, true]])).toEqual([AUTO_CAPTURE.holdMs]);
   });
 });

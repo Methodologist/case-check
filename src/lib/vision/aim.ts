@@ -148,3 +148,29 @@ export function stepAutoCapture(s: AutoCaptureState, ready: boolean, now: number
   }
   return { state: { ...s, readySince }, fire: false };
 }
+
+/** Fixed camera: how long the view must stay clear (no case lined up) before the next case can fire. */
+export const FIXED_CAMERA = { clearMs: 700 };
+
+export interface FixedCameraState extends AutoCaptureState {
+  /** False after a shot until the case has left the view for clearMs. */
+  armed: boolean;
+  clearSince: number | null;
+}
+
+export const FIXED_CAMERA_START: FixedCameraState = { readySince: null, lastShotAt: -Infinity, armed: true, clearSince: null };
+
+/**
+ * Auto-capture for a camera on a stand: one photo per case. After a shot it waits for the view to
+ * be clear for a moment (the case moved on) before it can fire again, so a case that stops in
+ * front of the camera is photographed once, not every few seconds.
+ */
+export function stepFixedCamera(s: FixedCameraState, ready: boolean, now: number): { state: FixedCameraState; fire: boolean } {
+  if (!s.armed) {
+    if (ready) return { state: { ...s, readySince: null, clearSince: null }, fire: false };
+    const clearSince = s.clearSince ?? now;
+    return { state: { ...s, readySince: null, clearSince, armed: now - clearSince >= FIXED_CAMERA.clearMs }, fire: false };
+  }
+  const step = stepAutoCapture(s, ready, now);
+  return { state: { ...step.state, armed: !step.fire, clearSince: null }, fire: step.fire };
+}
