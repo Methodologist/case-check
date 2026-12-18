@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { AimCheck, AimReading } from "@/lib/vision/aim";
+import { blocker, type AimCheck, type AimReading } from "@/lib/vision/aim";
 
 /**
  * Drawn over the live video: the markers OpenCV sees (green when seen straight on, amber when
@@ -50,16 +50,17 @@ export function AimOverlay({ reading, checks }: { reading: AimReading | null; ch
   return <canvas ref={canvasRef} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" />;
 }
 
-const ICON = { ok: "✓", fix: "!", waiting: "…" } as const;
+const ICON = { ok: "✓", note: "–", fix: "!", waiting: "…" } as const;
 const TONE = {
   ok: "text-emerald-700 dark:text-emerald-400",
+  note: "text-zinc-600 dark:text-zinc-400",
   fix: "text-amber-700 dark:text-amber-400",
   waiting: "text-zinc-500",
 } as const;
 
 /** The checklist under the video, with one headline: what to fix first, or "ready". */
 export function AimChecklist({ checks, ready, error }: { checks: AimCheck[]; ready: boolean; error: string | null }) {
-  const first = checks.find((c) => c.state === "fix") ?? checks.find((c) => c.state === "waiting");
+  const first = blocker(checks);
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-3 text-sm dark:border-zinc-800" aria-live="polite">
       <p className={`font-semibold ${ready ? TONE.ok : "text-zinc-800 dark:text-zinc-200"}`}>

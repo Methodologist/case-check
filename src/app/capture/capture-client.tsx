@@ -9,11 +9,15 @@ import type { Point } from "@/lib/scale";
 import {
   assessAim,
   FIXED_CAMERA_START,
+  STILL_CAMERA_START,
   stepAutoCapture,
   stepFixedCamera,
+  stepStillCamera,
+  stillCameraStatus,
   type AutoCaptureState,
   type FixedCameraState,
   type SeenMarker,
+  type StillCameraState,
 } from "@/lib/vision/aim";
 import { signalOf } from "@/lib/records/export";
 import { detectCartons, loadCartonModel, ModelMissingError, type CartonResult } from "@/lib/vision/carton-model";
@@ -138,12 +142,25 @@ interface Shot {
   save: SaveState;
   /** The pallet picked when the photo was taken, if any. */
   palletId: string | null;
-  /** Taken by the fixed camera while signed in: saved as soon as it's checked and drawn. */
+  /** Taken unattended (fixed camera or once movement stops) while signed in: saved as soon as it's checked and drawn. */
   autoSave: boolean;
 }
 
-/** A fixed camera runs unattended: keep only this many photos on the page so memory stays flat. */
+/** An unattended camera: keep only this many photos on the page so memory stays flat. */
 const FIXED_KEEP = 20;
+
+/**
+ * When the photo is taken. "auto": every few seconds while lined up. "still": once movement has
+ * stopped and the view is lined up, then not again until something moves. "fixed": one per case
+ * as it arrives. "still" and "fixed" run unattended: photos save straight away when signed in.
+ */
+type CaptureMode = "manual" | "auto" | "still" | "fixed";
+const CAPTURE_MODES: { value: CaptureMode; label: string }[] = [
+  { value: "manual", label: "When I press the button" },
+  { value: "auto", label: "Automatically, every few seconds while lined up" },
+  { value: "still", label: "Once movement stops and it is lined up for 1 second" },
+  { value: "fixed", label: "Fixed camera: one per case as it arrives" },
+];
 
 type SaveState = { status: "idle" } | { status: "saving" } | { status: "saved"; id: string } | { status: "error"; message: string };
 
@@ -454,11 +471,13 @@ export function CaptureClient() {
   const [model, setModel] = useState<ModelState>("loading");
   const [damageModel, setDamageModel] = useState<DamageModelState>("unknown");
   const [markerMm, setMarkerMm] = useState(DEFAULT_MARKER_MM);
-  const [autoCapture, setAutoCapture] = useState(false);
   const [layerNo, setLayerNo] = useState(1);
   const [pallet, setPallet] = useState<LinePallet | null>(null);
-  const [fixed, setFixed] = useState(false);
+  const [captureMode, setCaptureMode] = useState<CaptureMode>("manual");
+  const unattended = captureMode === "still" || captureMode === "fixed";
   const fixedRef = useRef<FixedCameraState>(FIXED_CAMERA_START);
+  const stillRef = useRef<StillCameraState>(STILL_CAMERA_START);
+  const [stillStatus, setStillStatus] = useState<string | null>(null);
   /** Shots already sent by auto-save, so a redraw doesn't save twice. */
   const autoSavedRef = useRef(new Set<number>());
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -533,12 +552,12 @@ export function CaptureClient() {
     const shotMarkerMm = markerMm;
     const shotLayer = layerNo;
     const shotPallet = pallet?.id ?? null;
-    const autoSave = auto && fixed && !!session?.signedIn;
+    const autoSave = auto && unattended && !!session?.signedIn;
     const url = URL.createObjectURL(blob);
     urlsRef.current.push(url);
     // Unattended, drop the oldest photos (never one still saving) so the page doesn't grow forever.
     const dropped = new Set<number>();
-    if (fixed) {
+    if (unattended) {
       for (const old of shotsRef.current.slice(FIXED_KEEP - 1)) {
         if (old.save.status === "saving") continue;
         dropped.add(old.id);
@@ -603,7 +622,8 @@ export function CaptureClient() {
   }
 
   // Auto-capture: once everything has stayed lined up for a moment, take the photo. A fixed
-  // camera takes one per case: it waits for the case to leave before the next can fire.
+  // camera takes one per case: it waits for the case to leave before the next can fire. Once
+  // movement stops: one photo per still moment, then it waits for something to move.
   const takePhotoRef = useRef(takePhoto);
   const shotsRef = useRef(shots);
   useEffect(() => {
@@ -612,16 +632,26 @@ export function CaptureClient() {
   });
   useEffect(() => {
     const now = performance.now();
-    if (fixed) {
-      const step = stepFixedCamera(fixedRef.current, !!aim?.ready, now);
+    const ready = !!aim?.ready;
+    if (captureMode === "fixed") {
+      const step = stepFixedCamera(fixedRef.current, ready, now);
       fixedRef.current = step.state;
       if (step.fire) takePhotoRef.current(true);
       return;
     }
-    const step = stepAutoCapture(autoRef.current, autoCapture && !!aim?.ready, now);
+    if (captureMode === "still") {
+      if (!reading) return;
+      const motion = reading.motion ?? null;
+      const step = stepStillCamera(stillRef.current, ready, motion, now);
+      stillRef.current = step.state;
+      setStillStatus(stillCameraStatus(step.state, aim?.checks ?? [], motion));
+      if (step.fire) takePhotoRef.current(true);
+      return;
+    }
+    const step = stepAutoCapture(autoRef.current, captureMode === "auto" && ready, now);
     autoRef.current = step.state;
     if (step.fire) takePhotoRef.current(true);
-  }, [aim, autoCapture, fixed]);
+  }, [aim, reading, captureMode]);
 
   function fromFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -747,21 +777,32 @@ export function CaptureClient() {
           </div>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
             <label className="flex items-center gap-2">
-              <input type="checkbox" checked={autoCapture || fixed} disabled={fixed} onChange={(e) => setAutoCapture(e.target.checked)} />
-              Take the photo automatically when everything is lined up
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={fixed}
+              Take the photo
+              <select
+                value={captureMode}
                 onChange={(e) => {
                   fixedRef.current = FIXED_CAMERA_START;
-                  setFixed(e.target.checked);
+                  stillRef.current = STILL_CAMERA_START;
+                  autoRef.current = { readySince: null, lastShotAt: -Infinity };
+                  setStillStatus(null);
+                  setCaptureMode(e.target.value as CaptureMode);
                 }}
-              />
-              Fixed camera: one photo per case as it arrives{session?.signedIn ? ", saved straight away" : ""}
+                className="rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
+              >
+                {CAPTURE_MODES.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              {unattended && session?.signedIn && <span className="text-zinc-500">saved straight away</span>}
             </label>
-            {fixed && session?.signedIn && (
+            {captureMode === "still" && camera.status === "on" && stillStatus && (
+              <span role="status" className="text-zinc-600 dark:text-zinc-400">
+                {stillStatus}
+              </span>
+            )}
+            {unattended && session?.signedIn && (
               <Link href={pallet ? `/line?pallet=${encodeURIComponent(pallet.id)}` : "/line"} target="_blank" className="underline">
                 Show the signal on another screen
               </Link>

@@ -130,6 +130,9 @@ picking order are known, the results build a **per-pallet map**: which case was 
       the camera page and a full-screen one at `/line`
 - [x] **Fixed-camera mode**: a phone on a stand photographs each case once as it arrives, saves it, and waits
       for it to leave before the next
+- [x] **Once-movement-stops mode**: takes one photo when the view has been still and lined up for 1 second,
+      then waits for something to move (the robot placing the next layer) before the next. Movement is
+      measured on a tiny grey copy of each frame; its limits are starting values, to tune on a real camera
 
 Still to add, most important first:
 

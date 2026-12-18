@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { AIM_LIMITS, assessAim, AUTO_CAPTURE, FIXED_CAMERA, FIXED_CAMERA_START, stepAutoCapture, stepFixedCamera, type AimReading } from "./aim";
+import {
+  AIM_LIMITS,
+  assessAim,
+  AUTO_CAPTURE,
+  averageGrey,
+  FIXED_CAMERA,
+  FIXED_CAMERA_START,
+  frameMotion,
+  MOTION,
+  STILL_CAMERA,
+  STILL_CAMERA_START,
+  stepAutoCapture,
+  stepFixedCamera,
+  stepStillCamera,
+  stillCameraStatus,
+  type AimReading,
+} from "./aim";
 
 const marker = (x: number, y: number, side = 60, stretch = 1) => ({
   id: 0,
@@ -28,9 +44,18 @@ describe("assessAim", () => {
     expect(assessAim(good, "case").ready).toBe(true);
   });
 
-  it("asks for the marker, and waits on the angle until it appears", () => {
-    expect(state({ ...good, markers: [] })).toMatchObject({ marker: "fix", tilt: "waiting" });
-    expect(assessAim({ ...good, markers: [] }, "case").ready).toBe(false);
+  it("is ready without markers, noting what that loses", () => {
+    for (const kind of ["case", "layer"] as const) {
+      const { checks, ready } = assessAim({ ...good, markers: [] }, kind);
+      expect(checks[0]).toMatchObject({ key: "marker", state: "note" });
+      expect(checks.some((c) => c.key === "tilt")).toBe(false);
+      expect(ready).toBe(true);
+    }
+  });
+
+  it("still holds back without markers when something else is wrong", () => {
+    expect(assessAim({ ...good, markers: [], sharpness: 0 }, "layer").ready).toBe(false);
+    expect(assessAim({ ...good, markers: [], cases: null }, "layer").ready).toBe(false);
   });
 
   it("asks for a flatter view when the marker looks stretched", () => {
@@ -57,8 +82,9 @@ describe("assessAim", () => {
     expect(assessAim({ ...good, fills: [0.7] }, "case").ready).toBe(false);
   });
 
-  it("needs all four corner markers for a layer", () => {
+  it("asks for the rest when only some of a layer's corner markers show", () => {
     expect(state(good, "layer").marker).toBe("fix");
+    expect(assessAim(good, "layer").ready).toBe(false);
     const four = [marker(100, 100), marker(1000, 100), marker(100, 500), marker(1000, 500)];
     expect(state({ ...good, markers: four, cases: [[50, 50, 1200, 650]] }, "layer").marker).toBe("ok");
   });
@@ -125,5 +151,98 @@ describe("stepFixedCamera", () => {
 
   it("doesn't re-arm on a flicker shorter than clearMs", () => {
     expect(run([[0, 5000, true], [5000, 5300, false], [5300, 12_000, true]])).toEqual([AUTO_CAPTURE.holdMs]);
+  });
+});
+
+describe("averageGrey", () => {
+  it("averages each block, so a fine checkerboard is flat grey wherever it lands", () => {
+    const board = (shift: number) =>
+      Uint8ClampedArray.from({ length: 8 * 8 * 4 }, (_, i) => ((((i >> 2) % 8) + Math.floor((i >> 2) / 8) + shift) % 2 ? 200 : 100));
+    const a = averageGrey(board(0), 8, 8, 4);
+    expect(a.width).toBe(2);
+    expect([...a.grey]).toEqual([150, 150, 150, 150]);
+    expect([...averageGrey(board(1), 8, 8, 4).grey]).toEqual([...a.grey]);
+  });
+});
+
+describe("frameMotion", () => {
+  const W = 20, H = 20;
+  /** A bright square on a dark floor, its left edge at x. */
+  const scene = (x: number) => Uint8Array.from({ length: W * H }, (_, i) => (i % W >= x && i % W < x + 8 && i >= 5 * W && i < 13 * W ? 200 : 60));
+
+  it("is 0 for the same frame and ignores changes up to pixelDelta", () => {
+    const a = scene(4);
+    expect(frameMotion(a, a, W)).toBe(0);
+    expect(frameMotion(a, a.map((v, i) => v + (i % 2 ? MOTION.pixelDelta : -MOTION.pixelDelta)), W)).toBe(0);
+  });
+
+  it("ignores the picture shifting by one pixel, as hand shake does", () => {
+    expect(frameMotion(scene(4), scene(5), W)).toBe(0);
+  });
+
+  it("counts something moving further than that, or appearing", () => {
+    expect(frameMotion(scene(4), scene(9), W)).toBeGreaterThan(MOTION.movedAbove);
+    expect(frameMotion(new Uint8Array(W * H).fill(60), scene(4), W)).toBeCloseTo(64 / 400);
+  });
+
+  it("treats frames of different sizes as all changed", () => {
+    expect(frameMotion(new Uint8Array(10), new Uint8Array(12), 2)).toBe(1);
+  });
+});
+
+describe("stepStillCamera", () => {
+  const STILL = 0, MOVING = MOTION.movedAbove + 0.1, FLICKER = (MOTION.stillBelow + MOTION.movedAbove) / 2;
+  /** Feed readings every 100 ms; return the times it fired. */
+  function run(readings: [from: number, to: number, ready: boolean, motion: number | null][]) {
+    let s = STILL_CAMERA_START;
+    const fired: number[] = [];
+    for (const [from, to, ready, motion] of readings) {
+      for (let t = from; t < to; t += 100) {
+        const step = stepStillCamera(s, ready, motion, t);
+        s = step.state;
+        if (step.fire) fired.push(t);
+      }
+    }
+    return fired;
+  }
+
+  it("fires once the view has been still and lined up for the hold time", () => {
+    expect(run([[0, 1000, true, MOVING], [1000, 5000, true, STILL]])).toEqual([1000 + STILL_CAMERA.holdMs]);
+  });
+
+  it("photographs a view that stays still only once, however long it stays", () => {
+    expect(run([[0, 60_000, true, STILL]])).toEqual([STILL_CAMERA.holdMs]);
+  });
+
+  it("waits for movement, then for stillness again, before the next photo", () => {
+    // Layer placed, robot moves in for the next one, leaves, view settles.
+    const back = 5000 + 2000;
+    expect(run([[0, 5000, true, STILL], [5000, back, false, MOVING], [back, back + 3000, true, STILL]])).toEqual([
+      STILL_CAMERA.holdMs,
+      back + STILL_CAMERA.holdMs,
+    ]);
+  });
+
+  it("doesn't re-arm on flicker below movedAbove", () => {
+    expect(run([[0, 3000, true, STILL], [3000, 3500, true, FLICKER], [3500, 10_000, true, STILL]])).toEqual([STILL_CAMERA.holdMs]);
+  });
+
+  it("starts the hold again if anything moves or stops being lined up", () => {
+    expect(run([[0, 800, true, STILL], [800, 900, true, MOVING], [900, 1700, true, STILL], [1700, 1800, false, STILL], [1800, 5000, true, STILL]])).toEqual([
+      1800 + STILL_CAMERA.holdMs,
+    ]);
+  });
+
+  it("doesn't fire before there are two frames to compare", () => {
+    expect(run([[0, 5000, true, null]])).toEqual([]);
+  });
+
+  it("says what it is waiting for", () => {
+    const ok = assessAim(good, "case").checks;
+    const blurred = assessAim({ ...good, sharpness: 0 }, "case").checks;
+    expect(stillCameraStatus(STILL_CAMERA_START, ok, MOVING)).toMatch(/movement to stop/);
+    expect(stillCameraStatus(STILL_CAMERA_START, blurred, STILL)).toMatch(/not lined up yet.*blurred/);
+    expect(stillCameraStatus(STILL_CAMERA_START, ok, STILL)).toMatch(/taking the photo/);
+    expect(stillCameraStatus({ readySince: null, armed: false }, ok, STILL)).toMatch(/something moves/);
   });
 });
