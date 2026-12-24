@@ -8,6 +8,34 @@ import type { CheckKind, Finding, Verdict } from "@/lib/results/types";
 
 /** Largest photo the server accepts. The phone shrinks photos to about 1600 px first (well under). */
 export const MAX_PHOTO_BYTES = 2_500_000;
+/**
+ * A short tag for a stored picture, from its storage key. Every picture drawn again is stored under a new
+ * key, so the tag changes with it, and a link carrying it never shows an older picture from a cache.
+ */
+export function pictureVersion(key: string): string {
+  let h = 0x811c9dc5; // FNV-1a, 32 bits: a tag, not a secret
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+/** Where one of a check's pictures is served; with the picture's storage key, the link carries its version. */
+export const pictureUrl = (id: string, file: "photo" | "found", key?: string | null): string =>
+  `/api/checks/${id}/${file}${key ? `?v=${pictureVersion(key)}` : ""}`;
+
+/** What a photo was of, as far as a retake goes: its pallet, its kind, and its layer or side. */
+export interface StepOf {
+  pallet_id: string | null;
+  kind: string;
+  layer: number | null;
+  side: string | null;
+}
+
+/** Whether `now` retakes the same step as `old`: the same pallet, kind of photo, layer and side. */
+export const sameStep = (old: StepOf, now: StepOf): boolean =>
+  old.pallet_id !== null && old.pallet_id === now.pallet_id && old.kind === now.kind && old.layer === now.layer && (old.side ?? null) === (now.side ?? null);
+
+/** JPEG files start FF D8 FF, whatever type they are declared as. */
+export const isJpeg = (b: Uint8Array): boolean => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
 /** Long side the phone shrinks the saved photo to. */
 export const SAVED_PHOTO_SIDE = 1600;
 
@@ -18,12 +46,14 @@ const area = z.object({
   h: z.number().min(0).max(1),
 });
 
-const finding = z.object({
+export const finding = z.object({
   code: z.string().refine((c) => Object.hasOwn(FINDING_LABELS, c), "unknown finding code"),
   verdict: z.enum(["review", "fail"]),
   detail: z.string().min(1).max(500),
   slot: z.number().int().min(1).max(200).optional(),
   area: area.optional(),
+  spot: area.optional(),
+  share: z.number().min(0).max(10).optional(),
 });
 
 /** What the phone sends with each saved photo. */

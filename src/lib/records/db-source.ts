@@ -7,6 +7,7 @@
  *   so `ownerId` is required and every query here filters on it. Never call it without one.
  */
 import type { BackendClient } from "@aws-amplifygen3/backend-client-js";
+import { pictureVersion } from "../checks/saved";
 import type { CheckKind, Finding, Verdict } from "../results/types";
 import type { CheckFilter, Flow, LineCheck, LinePallet, LineSource } from "./types";
 
@@ -15,7 +16,7 @@ export const MAX_ROWS = 5000;
 
 export const CHECK_COLUMNS =
   "id, captured_at, kind, layer, verdict, summary, cases_found, findings, details, photo_key, overlay_key, pallet_id";
-export const PALLET_COLUMNS = "id, created_at, label, flow, pattern_id, layers_planned, closed_at";
+export const PALLET_COLUMNS = "id, created_at, label, flow, pattern_id, layers_planned, cases_wide, cases_deep, closed_at, archived_at, session_id";
 
 export interface CheckRecordRow {
   id: string;
@@ -39,7 +40,11 @@ export interface PalletRow {
   flow: Flow;
   pattern_id: string | null;
   layers_planned: number | null;
+  cases_wide: number | null;
+  cases_deep: number | null;
   closed_at: string | null;
+  archived_at: string | null;
+  session_id: string | null;
 }
 
 export const toLineCheck = (r: CheckRecordRow): LineCheck => ({
@@ -54,6 +59,7 @@ export const toLineCheck = (r: CheckRecordRow): LineCheck => ({
   casesFound: r.cases_found,
   hasPhoto: r.photo_key !== null,
   hasOverlay: r.overlay_key !== null,
+  overlayVersion: r.overlay_key ? pictureVersion(r.overlay_key) : null,
   sample: false,
   details: r.details ?? {},
 });
@@ -64,8 +70,11 @@ export const toLinePallet = (r: PalletRow): LinePallet => ({
   flow: r.flow,
   patternId: r.pattern_id,
   layersPlanned: r.layers_planned,
+  size: r.cases_wide && r.cases_deep ? { wide: r.cases_wide, deep: r.cases_deep } : null,
   startedAt: new Date(r.created_at).toISOString(),
   finishedAt: r.closed_at ? new Date(r.closed_at).toISOString() : null,
+  archivedAt: r.archived_at ? new Date(r.archived_at).toISOString() : null,
+  sessionId: r.session_id,
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

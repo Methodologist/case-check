@@ -16,8 +16,11 @@ import type { FaceSplit } from "./faces";
 export const MODEL_NAME = "carton-seg-v1";
 const MODEL_URL = `/models/${MODEL_NAME}.onnx`;
 const WASM_URL = "/ort/ort-wasm-simd-threaded.wasm";
-/** The second check on each case: does it look damaged (training/train_damage.py). */
-export const DAMAGE_MODEL_NAME = "damage-mobilenet-v3-large";
+/**
+ * The second check on each case: does it look damaged. v4 is the first model (training/train_damage.py)
+ * fine-tuned to also catch punctures (training/finetune_holes.py); the name is saved with each check.
+ */
+export const DAMAGE_MODEL_NAME = "damage-mobilenet-v3-large-v4";
 const DAMAGE_URL = `/models/${DAMAGE_MODEL_NAME}.onnx`;
 
 export class ModelMissingError extends Error {
@@ -60,6 +63,8 @@ export interface CartonResult {
   letterbox: Letterbox;
   maskSize: { width: number; height: number };
   cartons: Carton[];
+  /** The letterboxed input as grey (INPUT_SIZE square), for measuring gaps; left out of live frames. */
+  gray?: Uint8ClampedArray;
   /** Time to run the models and decode their output, in milliseconds. */
   ms: number;
   damage: DamageRun;

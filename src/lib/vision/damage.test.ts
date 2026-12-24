@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { bigEnough, type CartonDamage, DAMAGE_INPUT, damageAt, damageCrop, fitCrop, heatAt, mirrorCam, mirrorPlanes, sigmoid, STEADY_VIEWS, steadyCrops } from "./damage";
+import { bigEnough, DAMAGE_INPUT, damageAt, damageCrop, damageSpot, fitCrop, heatAt, mirrorCam, mirrorPlanes, sigmoid, STEADY_VIEWS, steadyCrops, type CartonDamage } from "./damage";
 
 describe("damageCrop", () => {
-  it("adds an 8% margin round the box", () => {
-    expect(damageCrop([100, 200, 300, 300], 1000, 1000)).toEqual({ x: 84, y: 192, w: 232, h: 116 });
+  it("adds a 3% margin round the box", () => {
+    expect(damageCrop([100, 200, 300, 300], 1000, 1000)).toEqual({ x: 94, y: 197, w: 212, h: 106 });
   });
 
   it("stays inside the photo", () => {
@@ -90,10 +90,36 @@ describe("steadyCrops", () => {
   it("frames the case tighter, looser and nudged each way, clipped to the photo", () => {
     const crops = steadyCrops([100, 100, 300, 200], 1000, 800);
     expect(crops).toHaveLength(STEADY_VIEWS.length);
-    expect(crops[0]).toEqual({ x: 92, y: 96, w: 216, h: 108 }); // 4% margin
-    expect(crops[1]).toEqual({ x: 76, y: 88, w: 248, h: 124 }); // 12% margin
-    expect(crops[2]).toEqual({ x: 78, y: 92, w: 232, h: 116 }); // 8% margin, 3% left
-    expect(crops[5]).toEqual({ x: 84, y: 95, w: 232, h: 116 }); // 8% margin, 3% down
+    expect(crops[0]).toEqual({ x: 100, y: 100, w: 200, h: 100 }); // no margin
+    expect(crops[1]).toEqual({ x: 88, y: 94, w: 224, h: 112 }); // 6% margin
+    expect(crops[2]).toEqual({ x: 88, y: 97, w: 212, h: 106 }); // 3% margin, 3% left
+    expect(crops[5]).toEqual({ x: 94, y: 100, w: 212, h: 106 }); // 3% margin, 3% down
     expect(steadyCrops([0, 0, 200, 100], 1000, 800)[2].x).toBe(0);
+  });
+});
+
+describe("damageSpot", () => {
+  const box: [number, number, number, number] = [200, 100, 600, 500];
+  const crop = damageCrop(box, 1000, 800);
+  const fit = fitCrop(crop);
+  /** A 7 x 7 heatmap that is `low` but for these cells (column, row). */
+  const heat = (cells: [number, number, number][], low = -3) => {
+    const cam = new Float32Array(49).fill(low);
+    for (const [i, j, v] of cells) cam[j * 7 + i] = v;
+    return { score: 0.8, lowest: 0.8, cam, camSize: 7, crop, fit };
+  };
+
+  it("boxes the strongest patch, in the photo's own pixels", () => {
+    const s = damageSpot(heat([[0, 0, 3], [1, 0, 2.5], [6, 6, 1]]), box)!;
+    // Two cells wide, one high, at the case's top left, and never past its edge. The far one isn't joined to it.
+    expect(s[0]).toBe(200);
+    expect(s[1]).toBe(100);
+    expect(s[2]).toBeGreaterThan(290);
+    expect(s[2]).toBeLessThan(330);
+    expect(s[3]).toBeLessThan(170);
+  });
+
+  it("has nothing to point at on a flat heatmap", () => {
+    expect(damageSpot(heat([]), box)).toBeNull();
   });
 });

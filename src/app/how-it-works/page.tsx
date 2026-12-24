@@ -57,10 +57,10 @@ const STEPS: { title: string; text: string; who: "Camera" | "Trained model" | "F
   },
   {
     title: "Tell people and other systems",
-    text: "A failure emails its photo and reason; each shift gets a report; the line can poll PASS, HOLD or REJECT; and Claude or another system can read the records with a key.",
+    text: "A failure emails its photo and reason; each shift gets a report; the line can poll PASS, HOLD or REJECT, and a line with a PLC profile runs the trigger and result handshake with a simulated Allen-Bradley PLC; Claude or another system can read the records with a key.",
     who: "Server",
     status: "Built",
-    note: "Email waits on the sending setup; the line signal is simulated.",
+    note: "Email waits on the sending setup; the line signal and the PLC are simulated.",
   },
 ];
 

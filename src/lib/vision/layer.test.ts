@@ -3,7 +3,9 @@ import { interlockedTen, layerPattern, type Rect } from "../results/patterns";
 import type { Point } from "../scale";
 import type { SeenMarker } from "./aim";
 import type { Box } from "./carton-seg";
-import { edgeAngle } from "./edge-angle";
+import { type EdgeAngle, edgeAngle, HIST_BINS } from "./edge-angle";
+import type { FaceSplit } from "./faces";
+import { MIN_FILL, outlineFill } from "./measure";
 import {
   analyzeLayer,
   edgeDegOnPallet,
@@ -135,6 +137,26 @@ describe("analyzeLayer", () => {
     expect(out.ok && Math.abs(out.layer.slots[0].rotationDeg)).toBeCloseTo(90, 6);
   });
 
+  it("doesn't call a case turned because of creases in its tape", () => {
+    // Every line on slot 1's case runs 10° off its sides.
+    const hist = new Float32Array(HIST_BINS);
+    for (const deg of [10, 100]) hist[Math.round((deg / 180) * HIST_BINS)] = 1;
+    const tape: EdgeAngle = { deg: 10, strength: 0.6, hist };
+    const cases = photoOfLayer({});
+    const corners = caseOutline(layer.slots[0], 0, 0, 0).map((p) => project(cam, p));
+    const [a, b, c, d] = [corners[0], corners[80], corners[81], corners[1]];
+    const areaPx = Math.abs((c.x - a.x) * (d.y - b.y) - (d.x - b.x) * (c.y - a.y)) / 2;
+    const rotation = (area: number) => {
+      const taped = cases.map((k, i) => (i === 0 ? { ...k, outline: { ...k.outline, areaPx: area }, edge: tape } : k));
+      const out = analyzeLayer(taped, markersAt(cam), layer, pallet, photo);
+      return out.ok ? Math.abs(out.layer.slots[0].rotationDeg) : NaN;
+    };
+    expect(outlineFill({ points: cases[0].outline.points, areaPx })).toBeGreaterThan(MIN_FILL);
+    expect(rotation(areaPx)).toBeLessThan(0.1);
+    // A ragged outline can't overrule the lines.
+    expect(rotation(areaPx * 0.7)).toBeGreaterThan(5);
+  });
+
   it("says which markers are missing or out of order", () => {
     const cases = photoOfLayer({});
     const a = analyzeLayer(cases, markersAt(cam, [0, 1, 3]), layer, pallet, photo);
@@ -166,6 +188,39 @@ describe("relativeAngles", () => {
     const r = relativeAngles(wrap([square(0, 0), square(200, 0), square(400, 0), hexagon]))!;
     expect(r.offDeg[3]).toBeNull();
     expect(r.compared).toBe(3);
+  });
+
+  /** Lines that all point one way, as strong as printed text: `deg` off the photo's axes. */
+  const lines = (deg: number): EdgeAngle => ({ deg, strength: 0.6, hist: new Float32Array(0) });
+  const faces = (crease: number | null): FaceSplit => ({ left: 0, right: 1000, crease, side: crease === null ? null : "right", front: [0, crease ?? 1000] });
+
+  it("doesn't call a straight case turned because of creases in its tape", () => {
+    const cases = [0, 200, 400, 600].map((x) => ({ outline: square(x, 0), edge: lines(0), frontEdge: lines(0), faces: faces(null) }));
+    cases[3].frontEdge = lines(-9.7);
+    expect(relativeAngles(cases)!.offDeg[3]).toBeCloseTo(0, 6);
+  });
+
+  it("still finds a case that really is turned, whatever its tape says", () => {
+    const cases = [0, 200, 400, 600].map((x) => ({ outline: square(x, x === 600 ? 10 : 0), edge: lines(0), frontEdge: lines(0), faces: faces(null) }));
+    const r = relativeAngles(cases)!;
+    expect(r.offDeg[3]).toBeCloseTo(10, 6);
+    expect(r.verdicts[3]).toBe("fail");
+  });
+
+  it("keeps the finer line angle when it agrees with the outline, or the outline is ragged, or two faces show", () => {
+    const off = (outline: { points: Point[]; areaPx: number }, deg: number, crease: number | null = null) => {
+      const straight = [0, 200, 400].map((x) => ({ outline: square(x, 0), edge: lines(0), frontEdge: lines(0), faces: faces(null) }));
+      return relativeAngles([...straight, { outline, edge: lines(deg), frontEdge: lines(deg), faces: faces(crease) }])!.offDeg[3];
+    };
+    expect(off(square(600, 0), 1.5)).toBeCloseTo(1.5, 6);
+    expect(off({ ...square(600, 0), areaPx: 4800 }, -9)).toBeCloseTo(-9, 6);
+    expect(off(square(600, 0), -9, 650)).toBeCloseTo(-9, 6);
+  });
+
+  it("isn't thrown by the dark gap beside a case being taken for a narrow side face", () => {
+    const cases = [0, 200, 400, 600].map((x) => ({ outline: square(x, 0), edge: lines(0), frontEdge: lines(0), faces: faces(null) }));
+    cases[3] = { ...cases[3], frontEdge: lines(-13.2), faces: { left: 600, right: 700, crease: 696, side: "right", front: [600, 696] } };
+    expect(relativeAngles(cases)!.offDeg[3]).toBeCloseTo(0, 6);
   });
 
   it("leaves out detections the model isn't confident are cases", () => {

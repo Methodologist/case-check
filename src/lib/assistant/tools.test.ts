@@ -13,8 +13,8 @@ const middle = times[Math.floor(times.length / 2)];
 /** A small in-memory source with one pallet of each flow, as real saved checks look. */
 function realLike(): LineSource {
   const pallets: LinePallet[] = [
-    { id: "11111111-1111-4111-8111-aaaaaaaaaaaa", label: "OUT-7", flow: "build", patternId: null, layersPlanned: 2, startedAt: "2026-12-15T08:00:00.000Z", finishedAt: null },
-    { id: "22222222-2222-4222-8222-bbbbbbbbbbbb", label: "IN-3", flow: "breakdown", patternId: null, layersPlanned: 2, startedAt: "2026-12-15T09:00:00.000Z", finishedAt: "2026-12-15T09:30:00.000Z" },
+    { id: "11111111-1111-4111-8111-aaaaaaaaaaaa", label: "OUT-7", flow: "build", patternId: null, layersPlanned: 2, startedAt: "2026-12-15T08:00:00.000Z", finishedAt: null, archivedAt: null, size: null, sessionId: null },
+    { id: "22222222-2222-4222-8222-bbbbbbbbbbbb", label: "IN-3", flow: "breakdown", patternId: null, layersPlanned: 2, startedAt: "2026-12-15T09:00:00.000Z", finishedAt: "2026-12-15T09:30:00.000Z", archivedAt: null, size: null, sessionId: null },
   ];
   const check = (id: string, kind: LineCheck["kind"], verdict: LineCheck["verdict"], at: string, palletId: string | null, layer: number | null): LineCheck => ({
     id,

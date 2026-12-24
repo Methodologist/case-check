@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { deleteConfirmed, nextLabel } from "./pallets";
+
+const at = new Date(2026, 11, 20, 19, 31, 7);
+
+describe("nextLabel", () => {
+  it("keeps the name and swaps in a new timestamp", () => {
+    expect(nextLabel("Line A-1220-1902", "build", at)).toBe("Line A-1220-1931");
+    expect(nextLabel("OUT-1220-1902", "build", at)).toBe("OUT-1220-1931");
+  });
+
+  it("adds a timestamp to a plain name, so it can be used again", () => {
+    expect(nextLabel("Line A", "build", at)).toBe("Line A-1220-1931");
+  });
+
+  it("adds seconds when the minute would repeat the label", () => {
+    expect(nextLabel("Line A-1220-1931", "build", at)).toBe("Line A-1220-193107");
+    expect(nextLabel("Line A-1220-193107", "build", at)).toBe("Line A-1220-1931");
+  });
+
+  it("starts from the default when there is no name, and stays within 60 characters", () => {
+    expect(nextLabel("", "breakdown", at)).toBe("IN-1220-1931");
+    expect(nextLabel("x".repeat(60), "build", at).length).toBeLessThanOrEqual(60);
+  });
+});
+
+import { palletUpdate } from "./pallets";
+
+describe("palletUpdate", () => {
+  it("accepts finishing, archiving, or both, and refuses an empty change", () => {
+    expect(palletUpdate.safeParse({ closed: true }).success).toBe(true);
+    expect(palletUpdate.safeParse({ archived: false }).success).toBe(true);
+    expect(palletUpdate.safeParse({ archived: true, closed: true }).success).toBe(true);
+    expect(palletUpdate.safeParse({}).success).toBe(false);
+    expect(palletUpdate.safeParse({ archived: "yes" }).success).toBe(false);
+  });
+});
+
+import type { LinePallet } from "@/lib/records/types";
+import { palletBase, savedPallets, sessionsOf, sessionStamp } from "./pallets";
+
+const session = (id: string, label: string, startedAt: string, over: Partial<LinePallet> = {}): LinePallet => ({
+  id,
+  label,
+  flow: "build",
+  patternId: null,
+  layersPlanned: 3,
+  startedAt,
+  finishedAt: "2026-12-20T23:00:00Z",
+  archivedAt: null, size: null, sessionId: null,
+  ...over,
+});
+
+describe("saved pallets and their sessions", () => {
+  it("reads the reusable name and the session's timestamp from a label", () => {
+    expect(palletBase("Line A-1220-1931")).toBe("Line A");
+    expect(sessionStamp("Line A-1220-1931")).toBe("1220-1931");
+    expect(palletBase("Line A")).toBe("Line A");
+    expect(sessionStamp("Line A")).toBe("");
+  });
+
+  it("groups sessions by name and type, newest first, with the one in progress", () => {
+    const groups = savedPallets([
+      session("1", "Line A-1220-1800", "2026-12-20T18:00:00Z"),
+      session("2", "Line A-1220-1931", "2026-12-20T19:31:00Z", { finishedAt: null, layersPlanned: 4 }),
+      session("3", "line a-1219-0900", "2026-12-19T09:00:00Z"),
+      session("4", "Line A-1220-1000", "2026-12-20T10:00:00Z", { flow: "breakdown" }),
+      session("5", "Line A-1218-0800", "2026-12-18T08:00:00Z", { archivedAt: "2026-12-19T00:00:00Z" }),
+    ]);
+    expect(groups.map((g) => [g.name, g.flow, g.pallets.map((s) => s.id)])).toEqual([
+      ["Line A", "build", ["2", "1", "3"]],
+      ["Line A", "breakdown", ["4"]],
+    ]);
+    expect(groups[0].open?.id).toBe("2");
+    expect(groups[0].layersPlanned).toBe(4); // the newest session's settings carry forward
+    expect(groups[1].open).toBeNull();
+  });
+});
+
+describe("deleteConfirmed", () => {
+  it("needs the whole word, however it was capitalised or spaced", () => {
+    for (const t of ["delete", "Delete", " DELETE "]) expect(deleteConfirmed(t)).toBe(true);
+    for (const t of ["", " ", "delet", "deleted", "yes", "delete it"]) expect(deleteConfirmed(t)).toBe(false);
+  });
+});
+
+describe("sessionsOf", () => {
+  it("puts pallets of one run together in the order they were started, newest session first", () => {
+    const run = (id: string, at: string, sessionId: string | null = null) => session(id, `Line A-${id}`, `2026-12-20T${at}:00Z`, { sessionId });
+    // Newest first, as the database lists them; "old" was made before sessions.
+    const groups = sessionsOf([run("b2", "12:00", "b1"), run("b1", "11:00"), run("a3", "10:00", "a1"), run("a2", "09:30", "a1"), run("old", "08:00")]);
+    expect(groups.map((g) => [g.id, g.startedAt.slice(11, 16), g.pallets.map((p) => p.id)])).toEqual([
+      ["b1", "11:00", ["b1", "b2"]],
+      ["a1", "09:30", ["a2", "a3"]], // still one session after its first pallet was deleted
+      ["old", "08:00", ["old"]],
+    ]);
+  });
+});

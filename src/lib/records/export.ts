@@ -55,7 +55,7 @@ export const DEFAULT_MAX_AGE_S = 120;
 export interface LineSignal {
   signal: Signal;
   /** The check the signal comes from, or null when there is none. */
-  check: { id: string; kind: CheckKind; verdict: Verdict; capturedAt: string; reasons: string[] } | null;
+  check: { id: string; kind: CheckKind; verdict: Verdict; capturedAt: string; layer: number | null; reasons: string[] } | null;
   ageSeconds: number | null;
   maxAgeSeconds: number;
 }
@@ -71,6 +71,7 @@ export function lineSignal(newest: LineCheck | null, now: number, maxAgeSeconds 
       kind: newest.kind,
       verdict: newest.verdict,
       capturedAt: newest.capturedAt,
+      layer: newest.layer,
       reasons: newest.findings.map((f) => f.detail),
     },
     ageSeconds,

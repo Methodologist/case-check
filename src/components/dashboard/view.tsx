@@ -1,10 +1,14 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { FocusFrame } from "@/components/focus-frame";
 import { LocalTime } from "@/components/local-time";
 import { VERDICT_LABEL, VerdictBadge } from "@/components/verdict";
 import { AutoRefresh } from "./auto-refresh";
 import { ReasonBars, VerdictSplit } from "./bars";
 import { VerdictColumns } from "./verdict-columns";
+import { withFrom } from "@/lib/back-link";
+import { focusOfCheck } from "@/lib/checks/focus";
+import { pictureUrl } from "@/lib/checks/saved";
 import { type DashboardRow, type DashboardSummary, RANGES, type RangeKey } from "@/lib/dashboard/stats";
 import type { CheckKind } from "@/lib/results/types";
 
@@ -83,7 +87,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 const fmt = (n: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 
 export function DashboardView({ range, nowIso, rows, summary: s, truncated, photoUrl }: DashboardData) {
-  const picture = photoUrl ?? ((r: DashboardRow) => `/api/checks/${r.id}/${r.overlay_key ? "found" : "photo"}`);
+  const picture = photoUrl ?? ((r: DashboardRow) => (r.overlay_key ? pictureUrl(r.id, "found", r.overlay_key) : pictureUrl(r.id, "photo")));
   const problems = s.review + s.fail;
   return (
     <>
@@ -196,19 +200,18 @@ export function DashboardView({ range, nowIso, rows, summary: s, truncated, phot
                 {rows.slice(0, FEED).map((r) => (
                   <li key={r.id}>
                     <Link
-                      href={`/checks/${r.id}`}
+                      href={withFrom(`/checks/${r.id}`, "/dashboard")}
                       className="group flex h-full flex-col overflow-hidden rounded-xl border border-hairline bg-surface-raised/60 transition hover:border-white/25"
                     >
-                      <div className="relative aspect-[4/3] overflow-hidden bg-black/40">
+                      <div className="relative aspect-square overflow-hidden bg-black/40">
                         {(r.overlay_key || r.photo_key) && (
-                          // A private photo from our own route: next/image can't fetch it with the session.
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={picture(r)}
-                            alt=""
-                            loading="lazy"
-                            className="size-full object-cover transition duration-500 group-hover:scale-[1.03]"
-                          />
+                          <FocusFrame focus={focusOfCheck({ layout: r.layout }, r.findings)} square className="transition duration-500 group-hover:scale-[1.03]">
+                            {(cls) => (
+                              // A private photo from our own route: next/image can't fetch it with the session.
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={picture(r)} alt="" loading="lazy" className={cls} />
+                            )}
+                          </FocusFrame>
                         )}
                         <span className="absolute left-2 top-2 rounded-full bg-black/65 px-2 py-1 text-xs backdrop-blur">
                           <VerdictBadge verdict={r.verdict} size="sm" />

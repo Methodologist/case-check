@@ -2,10 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LIMITS, overLimit } from "@/lib/results/judge";
-import { layerPattern, PATTERNS } from "@/lib/results/patterns";
-import type { CheckKind, Finding, Verdict } from "@/lib/results/types";
-import type { Point } from "@/lib/scale";
+import { layerPattern } from "@/lib/results/patterns";
+import type { CheckKind, Finding } from "@/lib/results/types";
 import {
   assessAim,
   FIXED_CAMERA_START,
@@ -16,28 +14,29 @@ import {
   stillCameraStatus,
   type AutoCaptureState,
   type FixedCameraState,
-  type SeenMarker,
   type StillCameraState,
 } from "@/lib/vision/aim";
 import { signalOf } from "@/lib/records/export";
-import { detectCartons, loadCartonModel, ModelMissingError, type CartonResult } from "@/lib/vision/carton-model";
-import type { Box } from "@/lib/vision/carton-seg";
-import { analyzeImage, preloadOpenCv } from "@/lib/vision/cv-client";
+import { loadCartonModel, ModelMissingError } from "@/lib/vision/carton-model";
+import { preloadOpenCv } from "@/lib/vision/cv-client";
 import { DEFAULT_MARKER_MM } from "@/lib/vision/markers";
-import { FACE_GAP, faceAlignment, MIN_FACE_PX } from "@/lib/vision/faces";
-import { applyStackGrid, type IgnoredReason } from "@/lib/vision/stack-grid";
-import { analyzeLayer, caseRect, MIN_RELATIVE_CASES, relativeAngles } from "@/lib/vision/layer";
-import { fitOutline } from "@/lib/vision/outline-fit";
-import { caseAt, centroid, inputPixelPx, measureCase, MIN_FILL, touchesEdge, type CaseMeasurement, type RotatedRect } from "@/lib/vision/measure";
+import { caseName } from "./case-name";
 import { AimChecklist, AimOverlay } from "./aim-overlay";
 import { CartonOverlay } from "./carton-overlay";
-import { checkDamage } from "./damage-check";
-import { PalletPicker } from "./pallet-picker";
+import { PalletPicker, usePallets } from "./pallet-picker";
+import { checkPhoto, PATTERN, type PhotoCheck } from "./photo-check";
+import { startRun, stepSaved, VerificationBar, type VerifyRun } from "./verification-bar";
+import { stepLabel, type Face } from "@/lib/records/verification";
+import { palletBase, savedPallets, sessionKey, sessionsOf } from "@/lib/checks/pallets";
+import { sameLine } from "@/lib/plc/profile";
+import { PlcBadge, useLineProfiles } from "./plc-badge";
 import type { LinePallet } from "@/lib/records/types";
-import { canvasJpeg, overallVerdict, shrinkJpeg, toSavedInput } from "./save";
+import { canvasJpeg, layoutOf, overallVerdict, shrinkJpeg, toSavedInput } from "./save";
 import { useAimAssist } from "./use-aim-assist";
 import { SAVED_PHOTO_SIDE } from "@/lib/checks/saved";
 import { CheckBadge } from "@/components/verdict";
+import { FocusFrame } from "@/components/focus-frame";
+import { focusOfCheck } from "@/lib/checks/focus";
 
 const MODES: { kind: CheckKind; label: string; hint: string }[] = [
   { kind: "case", label: "One case", hint: "Top of the case, straight down, with marker 0 lying flat on it." },
@@ -48,81 +47,6 @@ const MODES: { kind: CheckKind; label: string; hint: string }[] = [
   },
   { kind: "pallet", label: "Finished pallet", hint: "One side at a time, the whole stack in frame." },
 ];
-
-/** The stacking pattern layer photos are checked against. */
-const PATTERN = PATTERNS["interlocked-10"];
-
-/** Photos are analysed for markers at up to this size (longer side): more pixels, more precise corners. */
-const PHOTO_CV_SIDE = 1920;
-
-export interface PhotoCheck {
-  result: CartonResult;
-  markers: SeenMarker[];
-  sharpness: number | null;
-  /** Index into result.cartons of the measured case (the one the marker is on), or -1. */
-  measured: number;
-  measurement: CaseMeasurement | null;
-  markerMm: number;
-  /** Why there is no measurement, or a caution about it. */
-  note: string | null;
-  /** How the cases are placed and turned: against the pallet plan, or against each other. */
-  orientation: Orientation | null;
-  /** Why the orientation check didn't run, or only partly ran. */
-  orientationNote: string | null;
-  /** Outlines left out because they aren't part of the load (stack photos): drawn grey, never judged. */
-  ignored: { box: Box; reason: IgnoredReason }[];
-  /** The second check on each case: does it look damaged. */
-  damage: DamageCheck | null;
-  /** Why the damage check didn't run. */
-  damageNote: string | null;
-}
-
-export interface DamageCheck {
-  /** null when no case was big enough in the photo to check. */
-  verdict: Verdict | null;
-  summary: string;
-  findings: Finding[];
-  /** Per case (index into result.cartons): its verdict, or null if it wasn't checked (too small, or cut off). */
-  cases: (Verdict | null)[];
-}
-
-/** One case highlighted on the photo. */
-export interface CaseMark {
-  index: number;
-  /** Its rectangle's corners in photo pixels (in a layer check, worked out on the pallet). */
-  corners: Point[];
-  /** A line along its long side, in photo pixels. */
-  axis: [Point, Point];
-  center: Point;
-  verdict: Verdict;
-  /** Label for the photo, e.g. "Slot 7: turned 9.0°". */
-  text: string;
-  /** The crease between its front and side faces, if two show (photo pixels). */
-  crease?: [Point, Point];
-}
-
-/** A gap between two neighbouring fronts, or a flared case's side face: drawn as a shaded bar. */
-export interface GapMark {
-  x0: number;
-  x1: number;
-  y0: number;
-  y1: number;
-  verdict: Verdict;
-  text: string;
-}
-
-export interface Orientation {
-  /** "layer": compared with the planned slots. "relative": compared with the other cases. */
-  basis: "layer" | "relative";
-  verdict: Verdict;
-  summary: string;
-  findings: Finding[];
-  marks: CaseMark[];
-  /** Planned slots drawn on the photo (layer checks only). */
-  planned: { slot: number; corners: Point[]; present: boolean; verdict: Verdict }[];
-  /** Gaps between neighbouring fronts that are out of line (side and stack photos). */
-  gaps: GapMark[];
-}
 
 type CheckState = { status: "checking" } | { status: "done"; check: PhotoCheck } | { status: "error"; message: string };
 
@@ -144,6 +68,10 @@ interface Shot {
   palletId: string | null;
   /** Taken unattended (fixed camera or once movement stops) while signed in: saved as soon as it's checked and drawn. */
   autoSave: boolean;
+  /** Which side of the pallet, for a side photo taken as a step of the guided sequence. */
+  side: Face | null;
+  /** The guided sequence's run and step this photo was for, if any. */
+  step: { run: number; index: number } | null;
 }
 
 /** An unattended camera: keep only this many photos on the page so memory stays flat. */
@@ -162,7 +90,8 @@ const CAPTURE_MODES: { value: CaptureMode; label: string }[] = [
   { value: "fixed", label: "Fixed camera: one per case as it arrives" },
 ];
 
-type SaveState = { status: "idle" } | { status: "saving" } | { status: "saved"; id: string } | { status: "error"; message: string };
+/** `kept`: this photo retook a step, but the one it replaces couldn't be removed, so both are saved. */
+type SaveState = { status: "idle" } | { status: "saving" } | { status: "saved"; id: string; kept?: boolean } | { status: "error"; message: string };
 
 /** Whether this browser can save checks: the server has a backend and photo storage, and we're signed in. */
 type SessionState = { backend: boolean; signedIn: boolean } | null;
@@ -190,289 +119,28 @@ function describeError(e: unknown): string {
   return "The camera could not be started.";
 }
 
-/** Model result + markers -> the measurement of the case the marker lies on (case photos only). */
-function buildCheck(
-  kind: CheckKind,
-  result: CartonResult,
-  markers: SeenMarker[],
-  sharpness: number | null,
-  markerMm: number,
-  cvError: string | null,
-  layerNo: number,
-): PhotoCheck {
-  // Stack photos: fit the load's grid first, so the pallet or floor isn't judged as a case and a
-  // case the model outlined in two pieces is checked as one.
-  const grid = kind === "pallet" ? applyStackGrid(result) : null;
-  if (grid) result = grid.result;
-  const { orientation, orientationNote } = checkOrientation(kind, result, markers, cvError, layerNo);
-  if (grid && orientation) {
-    const joined = new Set(grid.joined);
-    orientation.marks = orientation.marks.map((m) => (joined.has(m.index) ? { ...m, text: `${m.text} joined` } : m));
-    orientation.summary += gridNote(grid.ignored.map((g) => g.reason), grid.joined.map((i) => i + 1));
-  }
-  const ignored = grid?.ignored ?? [];
-  const { damage, damageNote } = checkDamage(result, orientation, grid?.joined ?? []);
-  const base = {
-    result,
-    markers,
-    sharpness,
-    markerMm,
-    measured: -1,
-    measurement: null,
-    orientation,
-    orientationNote,
-    ignored,
-    damage,
-    damageNote,
-  };
-  if (kind !== "case") return { ...base, note: null };
-  if (cvError) return { ...base, note: `Marker check unavailable (${cvError}), so the size can't be measured.` };
-  const marker = markers.find((m) => m.id === 0) ?? markers[0];
-  if (!marker) return { ...base, note: "No marker found: lay marker 0 flat on the case top to measure its size." };
-  const measured = caseAt(result.cartons.map((c) => c.box), centroid(marker.corners));
-  if (measured < 0) return { ...base, note: "The marker isn't on a case the model found, so nothing was measured." };
-  const c = result.cartons[measured];
-  const n = measured + 1;
-  // Guards: a wrong size is worse than none, so say why instead of guessing.
-  if (touchesEdge(c.box, result.width, result.height, 2 * inputPixelPx(result.letterbox))) {
-    return { ...base, measured, note: `Case ${n} runs off the edge of the photo, so it wasn't measured. Step back so its whole top is in view.` };
-  }
-  const measurement = measureCase(c.outline, result.letterbox, marker.corners, markerMm);
-  if (!measurement) return { ...base, measured, note: `Case ${n}'s outline is too small to measure.` };
-  if (measurement.fill < MIN_FILL) {
-    return {
-      ...base,
-      measured,
-      note: `Case ${n}'s outline isn't a flat rectangle (it fills ${Math.round(measurement.fill * 100)}% of one), so it wasn't measured. This happens when a side is in view as well as the top, or part of the case is hidden. Take the photo straight down onto the top.`,
-    };
-  }
-  const note =
-    measurement.skew > 1.1
-      ? `The marker looks tilted (${measurement.skew.toFixed(2)}): the photo wasn't straight down, so the size may be off by several percent.`
-      : null;
-  return { ...base, measured, measurement, note };
-}
-
-/** What the grid left out or joined, for the summary: "" when it changed nothing. */
-function gridNote(ignored: IgnoredReason[], joined: number[]): string {
-  const below = ignored.filter((r) => r === "below").length;
-  const above = ignored.length - below;
-  const parts = [
-    below ? `${plural(below, "outline")} below the load left out (pallet or floor)` : "",
-    above ? `${plural(above, "outline")} not resting on the load left out` : "",
-    joined.length === 1 ? `case ${joined[0]} joined from two outlines` : joined.length ? `cases ${joined.join(", ")} each joined from two outlines` : "",
-  ].filter(Boolean);
-  return parts.length ? `. ${parts.join("; ")}` : "";
-}
-
-/**
- * Corners and long-side line of a case in the photo: the corners hug the outline's edge (for
- * drawing), the line follows the rectangle.
- */
-function shapeOf(rect: RotatedRect, points: readonly Point[]): Pick<CaseMark, "corners" | "axis" | "center"> {
-  const t = ((rect.width >= rect.height ? rect.angleDeg : rect.angleDeg + 90) * Math.PI) / 180;
-  const half = Math.max(rect.width, rect.height) * 0.4;
-  const along = (k: number): Point => ({ x: rect.center.x + k * half * Math.cos(t), y: rect.center.y + k * half * Math.sin(t) });
-  return { corners: fitOutline(points, rect), axis: [along(-1), along(1)], center: rect.center };
-}
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-function slotProblem(f: Finding): string {
-  // "Slot 7: case turned 9.0° (limit 4°)" -> "turned 9.0°": the photo label stays short.
-  const m = f.detail.replace(/^Slot \d+: (case )?/, "").replace(/ \(limit.*\)$/, "");
-  return f.code === "case_shifted" ? m.replace(" from its planned spot", " off") : m;
-}
-
-/**
- * Orientation: in a layer photo with the corner markers, each case against its planned slot;
- * otherwise each case against the others in the photo.
- */
-function checkOrientation(
-  kind: CheckKind,
-  result: CartonResult,
-  markers: SeenMarker[],
-  cvError: string | null,
-  layerNo: number,
-): { orientation: Orientation | null; orientationNote: string | null } {
-  let layerNote: string | null = null;
-
-  if (kind === "layer") {
-    const layer = layerPattern(PATTERN, layerNo);
-    const out = cvError
-      ? ({ ok: false, reason: `Marker check unavailable (${cvError}).` } as const)
-      : analyzeLayer(result.cartons, markers, layer, PATTERN.pallet, result);
-    if (out.ok) {
-      const { slots, findings, verdict, extra, placed } = out.layer;
-      const shape = (i: number) => {
-        const p = placed[i]!;
-        return { corners: p.cornersPx, axis: p.axisPx, center: centroid(p.cornersPx) };
-      };
-      const marks: CaseMark[] = [];
-      for (const s of slots) {
-        if (s.caseIndex < 0 || !placed[s.caseIndex]) continue;
-        const problems = findings.filter((f) => f.slot === s.slot).map(slotProblem);
-        marks.push({
-          index: s.caseIndex,
-          ...shape(s.caseIndex),
-          verdict: s.verdict,
-          text: problems.length ? `Slot ${s.slot}: ${problems.join(", ")}` : `Slot ${s.slot}`,
-        });
-      }
-      for (const i of extra) marks.push({ index: i, ...shape(i), verdict: "review", text: "Not in a planned slot" });
-      const filled = slots.filter((s) => s.present).length;
-      const bad = new Set(findings.map((f) => f.slot)).size;
-      const summary =
-        `Layer ${layerNo} (${PATTERN.name}, ${layer.name}): ${filled} of ${slots.length} slots filled` +
-        (bad ? `, ${plural(bad, "slot")} to look at` : ", every case where planned and square to the pallet") +
-        (extra.length ? `; ${plural(extra.length, "case")} not in any slot` : "");
-      return {
-        orientation: {
-          basis: "layer",
-          verdict: extra.length && verdict === "pass" ? "review" : verdict,
-          summary,
-          findings,
-          marks,
-          planned: slots.map((s) => ({ slot: s.slot, corners: s.plannedPx, present: s.present, verdict: s.verdict })),
-          gaps: [],
-        },
-        orientationNote: null,
-      };
-    }
-    layerNote = `${out.reason} Comparing the cases with each other instead.`;
-  }
-
-  if (result.cartons.length < 2) return { orientation: null, orientationNote: layerNote };
-
-  // 1. Faces: neighbouring fronts in a row should touch, with no side face showing between them.
-  const faces = faceAlignment(result.cartons, result.width);
-  // 2. Tilt: each front face (or clean outline) against the angle most cases share.
-  const rel = result.cartons.length >= MIN_RELATIVE_CASES ? relativeAngles(result.cartons) : null;
-
-  const lim = LIMITS.slotRotationDeg;
-  const findings: Finding[] = [];
-  const caseVerdicts: Verdict[][] = result.cartons.map(() => []);
-  const caseNotes: string[][] = result.cartons.map(() => []);
-  const checked = new Set<number>();
-  const outOfLine = new Set<number>();
-
-  const gaps: GapMark[] = [];
-  for (const g of faces.gaps) {
-    checked.add(g.a).add(g.b);
-    caseVerdicts[g.a].push(g.verdict);
-    caseVerdicts[g.b].push(g.verdict);
-    if (g.verdict === "pass") continue;
-    const pct = (v: number) => Math.round(v * 100);
-    const at = g.verdict === "fail" ? FACE_GAP.fail : FACE_GAP.review;
-    findings.push({
-      code: "case_shifted",
-      verdict: g.verdict,
-      detail:
-        `Cases ${g.a + 1} and ${g.b + 1} aren't flush: ${overLimit(g.share * 100, pct(at))}% of a case width between their fronts` +
-        `${g.sideShowing ? ", with a side face showing" : ""} (limit ${pct(at)}%)`,
-    });
-    outOfLine.add(g.a).add(g.b); // the bar between them says what is wrong; the cases show red
-    gaps.push({ x0: g.x0, x1: g.x1, y0: g.y0, y1: g.y1, verdict: g.verdict, text: `${shortPct(g.share)}% gap` });
-  }
-
-  for (const f of faces.flares) {
-    checked.add(f.index);
-    caseVerdicts[f.index].push(f.verdict);
-    if (f.verdict === "pass") continue;
-    const pct = (v: number) => Math.round(v * 100);
-    const at = f.verdict === "fail" ? FACE_GAP.fail : FACE_GAP.review;
-    findings.push({
-      code: "case_rotated",
-      verdict: f.verdict,
-      detail:
-        `Case ${f.index + 1} flares out: its outer ${f.side} side shows (${overLimit(f.share * 100, pct(at))}% of its front's width, ` +
-        `limit ${pct(at)}%), so it is turned and the gap is behind it`,
-    });
-    outOfLine.add(f.index);
-    gaps.push({ x0: f.x0, x1: f.x1, y0: f.y0, y1: f.y1, verdict: f.verdict, text: `side ${shortPct(f.share)}%` });
-  }
-
-  rel?.offDeg.forEach((off, i) => {
-    const v = rel.verdicts[i];
-    if (off === null || v === null) return;
-    checked.add(i);
-    caseVerdicts[i].push(v);
-    if (v === "pass") return;
-    const at = v === "fail" ? lim.fail : lim.review;
-    findings.push({
-      code: "case_rotated",
-      verdict: v,
-      detail: `Case ${i + 1}'s front sits ${overLimit(Math.abs(off), at, 1)}° off the others (limit ${at}°)`,
-    });
-    outOfLine.add(i);
-    caseNotes[i].push(`${Math.abs(off).toFixed(1)}°`);
-  });
-
-  const marks: CaseMark[] = [];
-  result.cartons.forEach((c, i) => {
-    if (!checked.has(i)) return;
-    const front = frontRect(c);
-    if (!front) return;
-    const v = worst(caseVerdicts[i]);
-    const crease = c.faces?.crease ?? null;
-    marks.push({
-      index: i,
-      ...shapeOf(front.rect, front.points),
-      verdict: v,
-      text: caseNotes[i].length ? `${i + 1}: ${caseNotes[i].join(", ")}` : `${i + 1}`,
-      crease: crease === null ? undefined : [{ x: crease, y: c.box[1] }, { x: crease, y: c.box[3] }],
-    });
-  });
-
-  // A case no check could look at is never a pass: say so and ask for a look. Nor is one too small
-  // in the photo for its gaps to be measured, even if its tilt was checked.
-  const unchecked = result.cartons.length - checked.size;
-  const tooSmall = result.cartons.filter((c) => (c.box[2] - c.box[0]) * result.letterbox.scale < MIN_FACE_PX).length;
-  let verdict = worst(findings.map((f) => f.verdict));
-  if ((unchecked || faces.unclear.length || tooSmall) && verdict === "pass") verdict = "review";
-  const pairs = faces.gaps.length;
-  const summary =
-    `Alignment: ${plural(pairs, "neighbouring pair")} of fronts checked in ${plural(faces.rows.filter((r) => r.length > 1).length, "row")}` +
-    (rel ? `, ${plural(rel.compared, "front")} compared for tilt` : "") +
-    (findings.length ? `; ${plural(outOfLine.size, "case")} out of line` : "; all flush and square to each other") +
-    (unchecked ? `. ${plural(unchecked, "case")} couldn't be checked, so a person should look` : "") +
-    (tooSmall
-      ? `. ${plural(tooSmall, "case")} ${tooSmall === 1 ? "is" : "are"} too small in the photo to measure gaps between fronts; ` +
-        "move closer so each case fills more of the picture"
-      : "") +
-    (faces.unclear.length
-      ? `. ${plural(faces.unclear.length, "end case")} (${faces.unclear.map((i) => i + 1).join(", ")}) show${faces.unclear.length === 1 ? "s" : ""} an outer side the camera may have seen round; photograph from in front of ${faces.unclear.length === 1 ? "it" : "them"} to check`
-      : "");
-  return { orientation: { basis: "relative", verdict, summary, findings, marks, planned: [], gaps }, orientationNote: layerNote };
-}
-
-/** The front face's rectangle in the photo and its edge points (the whole case when only one face shows). */
-function frontRect(c: CartonResult["cartons"][number]): { rect: RotatedRect; points: readonly Point[] } | null {
-  const f = c.faces;
-  if (!f) {
-    const rect = caseRect(c);
-    return rect && { rect, points: c.outline.points };
-  }
-  const pts = c.outline.points.filter((p) => p.x >= f.front[0] - 1 && p.x <= f.front[1] + 1);
-  const front = { ...c, outline: { ...c.outline, points: pts.length >= 3 ? pts : c.outline.points }, edge: c.frontEdge ?? c.edge };
-  const rect = caseRect(front);
-  return rect && { rect, points: front.outline.points };
-}
-
-/** A share as a percentage for a photo label: one decimal under 10%, so 4.3% doesn't read as 4%. */
-const shortPct = (share: number) => (share < 0.1 ? (share * 100).toFixed(1) : String(Math.round(share * 100)));
-
-const worst = (vs: readonly Verdict[]): Verdict => (vs.includes("fail") ? "fail" : vs.includes("review") ? "review" : "pass");
-
 export function CaptureClient() {
-  const [kind, setKind] = useState<CheckKind>("case");
+  const [chosenKind, setKind] = useState<CheckKind>("case");
   const [camera, setCamera] = useState<CameraState>({ status: "off" });
   const [shots, setShots] = useState<Shot[]>([]);
   const [model, setModel] = useState<ModelState>("loading");
   const [damageModel, setDamageModel] = useState<DamageModelState>("unknown");
   const [markerMm, setMarkerMm] = useState(DEFAULT_MARKER_MM);
-  const [layerNo, setLayerNo] = useState(1);
+  const [chosenLayer, setLayerNo] = useState(1);
   const [pallet, setPallet] = useState<LinePallet | null>(null);
+  const [verifyRun, setVerify] = useState<VerifyRun | null>(null);
+  // The run as it is now, for a save that finishes after the photo was taken (which photo a retake replaces).
+  const verifyRef = useRef<VerifyRun | null>(null);
+  useEffect(() => {
+    verifyRef.current = verifyRun;
+  }, [verifyRun]);
+  const runCounter = useRef(0);
+  // The sequence belongs to the pallet it started on: picking another (or none) ends it.
+  const verify = verifyRun && verifyRun.palletId === pallet?.id ? verifyRun : null;
+  const verifyStep = verify && verify.at < verify.steps.length ? verify.steps[verify.at] : null;
+  // While it runs, it decides what the next photo is: a layer from above, or one side.
+  const kind: CheckKind = verifyStep?.kind ?? chosenKind;
+  const layerNo = verifyStep?.kind === "layer" ? verifyStep.layer : chosenLayer;
   const [captureMode, setCaptureMode] = useState<CaptureMode>("manual");
   const unattended = captureMode === "still" || captureMode === "fixed";
   const fixedRef = useRef<FixedCameraState>(FIXED_CAMERA_START);
@@ -488,6 +156,28 @@ export function CaptureClient() {
   /** Each shot's "What it found" canvas, saved alongside the photo. */
   const overlaysRef = useRef(new Map<number, HTMLCanvasElement>());
   const [session, setSession] = useState<SessionState>(null);
+  const palletsApi = usePallets(!!session?.signedIn, setPallet);
+  // The picked pallet's line, if it has a PLC profile: its newest result is shown as the PLC would get it.
+  const lineProfiles = useLineProfiles(!!session?.signedIn);
+  const lineProfile = pallet ? (lineProfiles.find((l) => sameLine(l.line, palletBase(pallet.label))) ?? null) : null;
+  const newestForPallet = shots[0] && pallet && shots[0].palletId === pallet.id ? shots[0] : null;
+  const plcSignal = newestForPallet?.check.status === "done" ? signalOf(overallVerdict(newestForPallet.check.check)) : null;
+  const signalScreen = lineProfile ? `/line?line=${encodeURIComponent(lineProfile.line)}` : pallet ? `/line?pallet=${encodeURIComponent(pallet.id)}` : "/line";
+
+  // Which pallet of its session this is (the 4th one is Pallet 4), for the counter by the shutter.
+  const groups = useMemo(() => savedPallets(palletsApi.pallets ?? []), [palletsApi.pallets]);
+  const group = pallet ? groups.find((g) => g.pallets.some((p) => p.id === pallet.id)) : undefined;
+  const run = group && pallet ? sessionsOf(group.pallets).find((x) => x.id === sessionKey(pallet)) : undefined;
+  const palletNo = run ? run.pallets.findIndex((p) => p.id === pallet!.id) + 1 : null;
+  const savedForPallet = pallet ? shots.filter((x) => x.palletId === pallet.id && x.save.status === "saved").length : 0;
+
+  /** Finish this pallet and start the next of its line; a running sequence starts over for the new one. */
+  async function nextPallet() {
+    if (!pallet) return;
+    const layers = verify ? verify.steps.filter((x) => x.kind === "layer").length : null;
+    const next = await palletsApi.finishAndNext(pallet);
+    if (next && layers) setVerify(startRun(next, layers, ++runCounter.current));
+  }
 
   useEffect(() => {
     fetch("/api/session")
@@ -552,7 +242,10 @@ export function CaptureClient() {
     const shotMarkerMm = markerMm;
     const shotLayer = layerNo;
     const shotPallet = pallet?.id ?? null;
-    const autoSave = auto && unattended && !!session?.signedIn;
+    // A step of the guided sequence is saved as soon as it's checked: that's what moves it on.
+    const shotStep = verify && verifyStep && shotPallet ? { run: verify.run, index: verify.at } : null;
+    const shotSide = verifyStep?.kind === "pallet" ? verifyStep.face : null;
+    const autoSave = !!session?.signedIn && ((auto && unattended) || shotStep !== null);
     const url = URL.createObjectURL(blob);
     urlsRef.current.push(url);
     // Unattended, drop the oldest photos (never one still saving) so the page doesn't grow forever.
@@ -581,29 +274,16 @@ export function CaptureClient() {
         save: { status: "idle" },
         palletId: shotPallet,
         autoSave,
+        side: shotKind === "pallet" ? shotSide : null,
+        step: shotStep,
       },
       ...(dropped.size ? s.filter((x) => !dropped.has(x.id)) : s),
     ]);
     try {
-      // from-image: turn phone photos upright using their EXIF orientation, as the <img> does.
-      // One copy for the model, one for OpenCV: each worker takes (and closes) its own.
-      const [forModel, forCv] = await Promise.all([
-        createImageBitmap(blob, { imageOrientation: "from-image" }),
-        createImageBitmap(blob, { imageOrientation: "from-image" }),
-      ]);
-      const [result, cv] = await Promise.all([
-        detectCartons(forModel),
-        analyzeImage(forCv, PHOTO_CV_SIDE).then(
-          (r) => ({ ok: true as const, r }),
-          (e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : String(e) }),
-        ),
-      ]);
-      const check = cv.ok
-        ? buildCheck(shotKind, result, cv.r.markers, cv.r.sharpness, shotMarkerMm, null, shotLayer)
-        : buildCheck(shotKind, result, [], null, shotMarkerMm, cv.message, shotLayer);
+      const check = await checkPhoto(blob, { kind: shotKind, markerMm: shotMarkerMm, layer: shotLayer });
       updateCheck(id, { status: "done", check });
       setModel("ready");
-      const run = result.damage.status;
+      const run = check.result.damage.status;
       if (run !== "skipped") setDamageModel(run === "ran" ? "ready" : run);
     } catch (e) {
       updateCheck(id, { status: "error", message: checkError(e) });
@@ -675,6 +355,14 @@ export function CaptureClient() {
     });
   }
 
+  /** Removes the saved photo `old` that `now` retook, here and on the server; says so on `now` if it can't. */
+  async function replaceSaved(old: string, now: string, setSave: (save: SaveState) => void) {
+    const res = await fetch(`/api/checks/${old}?replacedBy=${now}`, { method: "DELETE" }).catch(() => null);
+    if (res?.ok) {
+      for (const x of shotsRef.current) if (x.save.status === "saved" && x.save.id === old) removeShot(x.id);
+    } else setSave({ status: "saved", id: now, kept: true });
+  }
+
   async function saveShot(shot: Shot) {
     if (shot.check.status !== "done") return;
     const setSave = (save: SaveState) => setShots((s) => s.map((x) => (x.id === shot.id ? { ...x, save } : x)));
@@ -692,6 +380,16 @@ export function CaptureClient() {
       if (res.status === 401) setSession((s) => (s ? { ...s, signedIn: false } : s));
       if (!res.ok || !body.id) throw new Error(body.error ?? `The server answered ${res.status}.`);
       setSave({ status: "saved", id: body.id });
+      const step = shot.step;
+      const id = body.id;
+      const verdict = overallVerdict(shot.check.check);
+      if (step) {
+        // A retake replaces the step's photo: the earlier one is removed once this one is saved.
+        const run = verifyRef.current;
+        const earlier = run && run.run === step.run ? (run.done[step.index]?.id ?? null) : null;
+        setVerify((v) => stepSaved(v, step.run, step.index, id, verdict));
+        if (earlier && earlier !== id) void replaceSaved(earlier, id, setSave);
+      }
     } catch (e) {
       setSave({ status: "error", message: e instanceof Error ? e.message : "The check couldn't be saved." });
     }
@@ -716,7 +414,15 @@ export function CaptureClient() {
                     : "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
                 }`}
               >
-                <input type="radio" name="kind" value={m.kind} checked={kind === m.kind} onChange={() => setKind(m.kind)} className="sr-only" />
+                <input
+                  type="radio"
+                  name="kind"
+                  value={m.kind}
+                  checked={kind === m.kind}
+                  disabled={!!verifyStep}
+                  onChange={() => setKind(m.kind)}
+                  className="sr-only"
+                />
                 {m.label}
               </label>
             ))}
@@ -731,7 +437,18 @@ export function CaptureClient() {
           </p>
         </fieldset>
 
-        <PalletPicker signedIn={!!session?.signedIn} kind={kind} pallet={pallet} onChange={setPallet} />
+        <PalletPicker signedIn={!!session?.signedIn} kind={kind} pallet={pallet} api={palletsApi} />
+
+        <VerificationBar
+          pallet={pallet}
+          signedIn={!!session?.signedIn}
+          run={verify}
+          onStart={(layers) => pallet && setVerify(startRun(pallet, layers, ++runCounter.current))}
+          onGo={(index) => setVerify((v) => (v ? { ...v, at: Math.max(0, Math.min(v.steps.length, index)) } : v))}
+          onStop={() => setVerify(null)}
+          busy={palletsApi.busy}
+          onNext={() => void nextPallet()}
+        />
 
         <section className="flex flex-col gap-3">
           <div
@@ -750,16 +467,14 @@ export function CaptureClient() {
           </div>
           {live && <AimChecklist checks={aim?.checks ?? []} ready={!!aim?.ready} error={liveError} />}
           {shots[0] && <StackLight shot={shots[0]} />}
+          {lineProfile && <PlcBadge line={lineProfile} kind={newestForPallet?.kind ?? null} signal={plcSignal} />}
+          {/* Left: camera controls. Right, within thumb reach: which pallet this is, and the shutter. */}
+          <div className="flex items-end justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {live ? (
-              <>
-                <button type="button" onClick={() => takePhoto()} className="rounded-md bg-foreground px-4 py-2 font-medium text-background">
-                  Take photo
-                </button>
-                <button type="button" onClick={stopCamera} className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
-                  Stop camera
-                </button>
-              </>
+              <button type="button" onClick={stopCamera} className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
+                Stop camera
+              </button>
             ) : (
               <button
                 type="button"
@@ -774,6 +489,28 @@ export function CaptureClient() {
               Use the camera app
               <input type="file" accept="image/*" capture="environment" onChange={fromFile} className="sr-only" />
             </label>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-2">
+            <PalletCounter
+              name={group?.name ?? null}
+              number={palletNo}
+              step={verifyStep && pallet ? `Step ${verify!.at + 1} of ${verify!.steps.length}: ${stepLabel(verifyStep, pallet.flow)}` : null}
+              saved={savedForPallet}
+              busy={palletsApi.busy}
+              onNext={pallet ? () => void nextPallet() : null}
+            />
+            {live && (
+              <button
+                type="button"
+                onClick={() => takePhoto()}
+                aria-label="Take photo"
+                className="flex items-center gap-2 rounded-full bg-foreground px-6 py-3 text-base font-semibold text-background shadow-lg active:scale-95"
+              >
+                <span aria-hidden className="inline-block size-4 rounded-full border-2 border-background" />
+                Take photo
+              </button>
+            )}
+          </div>
           </div>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
             <label className="flex items-center gap-2">
@@ -803,7 +540,7 @@ export function CaptureClient() {
               </span>
             )}
             {unattended && session?.signedIn && (
-              <Link href={pallet ? `/line?pallet=${encodeURIComponent(pallet.id)}` : "/line"} target="_blank" className="underline">
+              <Link href={signalScreen} target="_blank" className="underline">
                 Show the signal on another screen
               </Link>
             )}
@@ -855,7 +592,7 @@ export function CaptureClient() {
           <p className="text-sm text-zinc-600 dark:text-zinc-400">None yet. Take or choose a photo of one or more cases.</p>
         ) : (
           <ul className="flex flex-col gap-6">
-            {shots.map((s) => (
+            {inProcessOrder(shots, verifyRun?.run ?? null).map((s) => (
               <li key={s.id} className="flex flex-col gap-2 text-sm">
                 <ShotView
                   shot={s}
@@ -933,14 +670,34 @@ function ModelStatus({ state, damage }: { state: ModelState; damage: DamageModel
 }
 
 /** The photo as taken, next to what the checks found on it (stacked on narrow screens). */
+/**
+ * The photos as listed: those of the running guided sequence first, in its step order (so a photo is
+ * found where it sits in the process, a retake in its step's place), then the rest, newest first.
+ */
+function inProcessOrder(shots: Shot[], run: number | null): Shot[] {
+  if (run === null) return shots;
+  const ofRun = shots.filter((s) => s.step?.run === run).toSorted((a, b) => a.step!.index - b.step!.index || b.id - a.id);
+  return [...ofRun, ...shots.filter((s) => s.step?.run !== run)];
+}
+
 function ShotView({ shot, label, onDrawn }: { shot: Shot; label: string; onDrawn: (c: HTMLCanvasElement) => void }) {
   const caption = "text-xs font-medium uppercase tracking-wide text-zinc-500";
   const [heat, setHeat] = useState(true);
   const flagged = shot.check.status === "done" && !!shot.check.check.damage?.findings.length;
+  // Both pictures are shown framed on the cases and what was marked on them; the saved ones stay whole.
+  const done = shot.check.status === "done" ? shot.check.check : null;
+  const focus = useMemo(
+    () => (done ? focusOfCheck({ layout: layoutOf(done) }, [...(done.orientation?.findings ?? []), ...(done.damage?.findings ?? [])]) : null),
+    [done],
+  );
   const found =
-    shot.check.status === "done" ? (
+    done ? (
       <>
-        <CartonOverlay url={shot.url} check={shot.check.check} label={`${label}, what the checks found`} onDrawn={onDrawn} showHeat={heat} />
+        <FocusFrame focus={focus} className="rounded-md bg-zinc-100 dark:bg-zinc-900">
+          {(cls) => (
+            <CartonOverlay url={shot.url} check={done} label={`${label}, what the checks found`} onDrawn={onDrawn} showHeat={heat} className={cls} />
+          )}
+        </FocusFrame>
         {flagged && (
           <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
             <input type="checkbox" checked={heat} onChange={(e) => setHeat(e.target.checked)} />
@@ -957,9 +714,13 @@ function ShotView({ shot, label, onDrawn }: { shot: Shot; label: string; onDrawn
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       <figure className="flex flex-col gap-1">
         <figcaption className={caption}>Photo</figcaption>
-        {/* A local photo just taken (blob URL): next/image can't optimise it, so a plain img is right. */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={shot.url} alt={label} className="w-full rounded-md bg-zinc-100 dark:bg-zinc-900" />
+        <FocusFrame focus={focus} className="rounded-md bg-zinc-100 dark:bg-zinc-900">
+          {(cls) => (
+            // A local photo just taken (blob URL): next/image can't optimise it, so a plain img is right.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={shot.url} alt={label} className={cls} />
+          )}
+        </FocusFrame>
       </figure>
       <figure className="flex flex-col gap-1">
         <figcaption className={caption}>What it found</figcaption>
@@ -979,7 +740,7 @@ function ShotSummary({ shot }: { shot: Shot }) {
     <div className="flex flex-col gap-1 text-zinc-700 dark:text-zinc-300">
       <span>
         <strong>{n === 0 ? "No cases found" : `${n} case${n === 1 ? "" : "s"} found`}</strong>
-        {n > 0 && ` · confidence ${result.cartons.map((c, i) => `${i + 1}: ${Math.round(c.score * 100)}%`).join(", ")}`}
+        {n > 0 && ` · confidence ${result.cartons.map((c, i) => `${caseName(check.check, i)}: ${Math.round(c.score * 100)}%`).join(", ")}`}
         {` · ${(result.ms / 1000).toFixed(1)} s`}
         {shot.auto && " · taken automatically"}
       </span>
@@ -1040,9 +801,12 @@ function SaveControl({ shot, session, onSave }: { shot: Shot; session: SessionSt
   const { save } = shot;
   if (save.status === "saved") {
     return (
-      <Link href={`/checks/${save.id}`} className="text-emerald-700 underline dark:text-emerald-400">
-        Saved ✓ View
-      </Link>
+      <span className="flex flex-wrap items-center gap-2">
+        <Link href={`/checks/${save.id}`} className="text-emerald-700 underline dark:text-emerald-400">
+          Saved ✓ View
+        </Link>
+        {save.kept && <span className="text-amber-600 dark:text-amber-400">The photo it retakes couldn&apos;t be removed, so both are saved.</span>}
+      </span>
     );
   }
   return (
@@ -1057,5 +821,47 @@ function SaveControl({ shot, session, onSave }: { shot: Shot; session: SessionSt
         {save.status === "saving" ? "Saving…" : save.status === "error" ? "Try again" : "Save check"}
       </button>
     </span>
+  );
+}
+
+/**
+ * Which pallet of its session the photos are going to, shown above the shutter so a person working a
+ * line by hand can keep count: "Pallet 4 · Line A", the guided step if one is running, photos saved.
+ */
+function PalletCounter({
+  name,
+  number,
+  step,
+  saved,
+  busy,
+  onNext,
+}: {
+  name: string | null;
+  number: number | null;
+  step: string | null;
+  saved: number;
+  busy: boolean;
+  onNext: (() => void) | null;
+}) {
+  return (
+    <div role="status" aria-live="polite" className="panel flex min-w-40 flex-col items-end gap-0.5 px-3 py-2 text-right text-sm">
+      {number !== null ? (
+        <>
+          <span className="text-lg font-semibold tabular-nums leading-tight">Pallet {number}</span>
+          {name && <span className="max-w-48 truncate text-zinc-400">{name}</span>}
+          {step && <span className="max-w-56 text-xs text-zinc-300">{step}</span>}
+          <span className="text-xs text-zinc-500">
+            {saved} photo{saved === 1 ? "" : "s"} saved
+          </span>
+          {onNext && (
+            <button type="button" onClick={onNext} disabled={busy} className="mt-1 text-xs underline disabled:opacity-50">
+              Next pallet ›
+            </button>
+          )}
+        </>
+      ) : (
+        <span className="text-zinc-400">No pallet picked</span>
+      )}
+    </div>
   );
 }

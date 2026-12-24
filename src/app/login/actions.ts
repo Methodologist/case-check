@@ -1,28 +1,37 @@
 "use server";
 
-import { cookies, headers } from "next/headers";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { safeNext, siteOrigin } from "@/lib/backend/redirects";
 import { anonClient, signInOnServer, signOutOnServer } from "@/lib/backend/server";
+import { verifySecondStep } from "@/lib/backend/two-factor";
+
+const query = (parts: Record<string, string | null>) =>
+  new URLSearchParams(Object.entries(parts).filter((e): e is [string, string] => !!e[1])).toString();
 
 export async function signIn(formData: FormData) {
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
   const next = safeNext(formData.get("next"));
   const result = await signInOnServer(email, password);
-  if ("error" in result) {
-    redirect(`/login?error=${encodeURIComponent(result.error)}${next ? `&next=${encodeURIComponent(next)}` : ""}`);
-  }
-  const { name, value, options } = result.cookie;
-  (await cookies()).set(name, value, options);
+  if ("error" in result) redirect(`/login?${query({ error: result.error, next })}`);
+  if (result.next === "code") redirect(`/login?${query({ step: "code", next })}`);
+  redirect(next ?? "/checks");
+}
+
+/** The second step: a code from the authenticator app, or one of the backup codes. */
+export async function signInCode(formData: FormData) {
+  const next = safeNext(formData.get("next"));
+  const method = formData.get("method") === "backup" ? "backup" : "app";
+  const error = await verifySecondStep(method, String(formData.get("code") ?? ""), formData.get("trust") === "on");
+  // Too long since the password: start again from it.
+  if (error === "INVALID_TWO_FACTOR_COOKIE") redirect(`/login?${query({ error, next })}`);
+  if (error) redirect(`/login?${query({ step: "code", error, next })}`);
   redirect(next ?? "/checks");
 }
 
 export async function signOut() {
-  const names = await signOutOnServer();
-  const jar = await cookies();
-  // A __Host- cookie is only replaced by one with the same Secure and Path, so clear it that way.
-  for (const n of names) jar.set(n, "", { maxAge: 0, path: "/", secure: n.startsWith("__"), httpOnly: true, sameSite: "lax" });
+  await signOutOnServer();
   redirect("/");
 }
 

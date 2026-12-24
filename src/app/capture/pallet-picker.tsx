@@ -2,33 +2,38 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { defaultLabel, FLOW_LABEL } from "@/lib/checks/pallets";
-import type { Flow, LinePallet } from "@/lib/records/types";
+import { defaultLabel, FLOW_LABEL, MAX_ACROSS, nextLabel, savedKey, savedPallets, sessionKey, sessionsOf, sizeInput, sizeLabel } from "@/lib/checks/pallets";
+import type { Flow, LinePallet, PalletSize } from "@/lib/records/types";
 import { stageOf } from "@/lib/records/types";
 import type { CheckKind } from "@/lib/results/types";
+import { DEFAULT_LAYERS } from "@/lib/records/verification";
+
+const NEW = "__new";
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** Remembered on this device, so a mounted phone keeps its pallet across reloads. */
 const STORE_KEY = "case-check.pallet";
 
-/**
- * Which pallet new photos belong to: none, one already open, or a new one (built or broken down).
- * Only offered when signed in, since pallets are saved with the checks.
- */
-export function PalletPicker({
-  signedIn,
-  kind,
-  pallet,
-  onChange,
-}: {
-  signedIn: boolean;
-  kind: CheckKind;
-  pallet: LinePallet | null;
-  onChange: (p: LinePallet | null) => void;
-}) {
+type NewPallet = { label: string; flow: Flow; layersPlanned: number | null; size: PalletSize | null; patternId?: string | null; continues?: string };
+
+export interface PalletsApi {
+  pallets: LinePallet[] | null;
+  busy: boolean;
+  error: string | null;
+  /** Use this pallet for new photos (null: photos are saved on their own). */
+  choose: (p: LinePallet | null) => void;
+  start: (p: NewPallet) => Promise<LinePallet | null>;
+  /**
+   * Close the pallet and start the next one like it: same name with a new timestamp, same type, size and
+   * layers. It carries on the same session unless a new one is asked for.
+   */
+  finishAndNext: (p: LinePallet, newSession?: boolean) => Promise<LinePallet | null>;
+}
+
+/** The signed-in user's pallets, and starting and finishing them. Shared by the picker and the guided sequence. */
+export function usePallets(signedIn: boolean, onChange: (p: LinePallet | null) => void): PalletsApi {
   const [pallets, setPallets] = useState<LinePallet[] | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [flow, setFlow] = useState<Flow>("build");
-  const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,47 +63,84 @@ export function PalletPicker({
     onChange(p);
   }
 
-  async function start() {
+  async function create(p: NewPallet): Promise<LinePallet> {
+    const res = await fetch("/api/pallets", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label: p.label, flow: p.flow, layersPlanned: p.layersPlanned, size: p.size, patternId: p.patternId ?? null, continues: p.continues ?? null }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { pallet?: LinePallet; error?: string };
+    if (!res.ok || !body.pallet) throw new Error(body.error ?? `The server answered ${res.status}.`);
+    return body.pallet;
+  }
+
+  async function run<T>(fn: () => Promise<T>, failed: string): Promise<T | null> {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/pallets", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ label: label.trim() || defaultLabel(flow), flow }),
-      });
-      const body = (await res.json().catch(() => ({}))) as { pallet?: LinePallet; error?: string };
-      if (!res.ok || !body.pallet) throw new Error(body.error ?? `The server answered ${res.status}.`);
-      setPallets((ps) => [body.pallet!, ...(ps ?? [])]);
-      choose(body.pallet);
-      setAdding(false);
-      setLabel("");
+      return await fn();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The pallet couldn't be started.");
+      setError(e instanceof Error ? e.message : failed);
+      return null;
     } finally {
       setBusy(false);
     }
   }
 
-  async function finish() {
-    if (!pallet) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/pallets/${pallet.id}`, {
+  const start = (p: NewPallet) =>
+    run(async () => {
+      const made = await create(p);
+      setPallets((ps) => [made, ...(ps ?? [])]);
+      choose(made);
+      return made;
+    }, "The pallet couldn't be started.");
+
+  const finishAndNext = (old: LinePallet, newSession = false) =>
+    run(async () => {
+      const res = await fetch(`/api/pallets/${old.id}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ closed: true }),
       });
-      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
-      setPallets((ps) => ps?.map((p) => (p.id === pallet.id ? { ...p, finishedAt: new Date().toISOString() } : p)) ?? null);
+      if (!res.ok) throw new Error(`${old.label} couldn't be finished (the server answered ${res.status}).`);
+      const finishedAt = new Date().toISOString();
+      setPallets((ps) => ps?.map((p) => (p.id === old.id ? { ...p, finishedAt } : p)) ?? null);
       choose(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "The pallet couldn't be finished.");
-    } finally {
-      setBusy(false);
-    }
-  }
+      // The saved pallet's size, even if this one was started before it was set.
+      const size = old.size ?? savedPallets(pallets ?? []).find((g) => g.key === savedKey(old))?.size ?? null;
+      const made = await create({ label: nextLabel(old.label, old.flow), flow: old.flow, layersPlanned: old.layersPlanned, size, patternId: old.patternId, continues: newSession ? undefined : old.id });
+      setPallets((ps) => [made, ...(ps ?? [])]);
+      choose(made);
+      return made;
+    }, "The next pallet couldn't be started.");
+
+  return { pallets, busy, error, choose, start, finishAndNext };
+}
+
+/**
+ * Which pallet new photos belong to: none, one already open, or a new one (built or broken down).
+ * Only offered when signed in, since pallets are saved with the checks.
+ */
+export function PalletPicker({
+  signedIn,
+  kind,
+  pallet,
+  api,
+}: {
+  signedIn: boolean;
+  kind: CheckKind;
+  pallet: LinePallet | null;
+  api: PalletsApi;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [flow, setFlow] = useState<Flow>("build");
+  const [label, setLabel] = useState("");
+  const [layers, setLayers] = useState(DEFAULT_LAYERS);
+  const [wide, setWide] = useState("");
+  const [deep, setDeep] = useState("");
+  /** A saved pallet picked that has none in progress yet. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const { pallets, busy, error, choose, start, finishAndNext } = api;
 
   if (!signedIn) {
     return (
@@ -111,36 +153,93 @@ export function PalletPicker({
     );
   }
 
-  const open = (pallets ?? []).filter((p) => !p.finishedAt);
+  const saved = savedPallets(pallets ?? []);
+  // Both or neither: with neither, the size is read from the layer photos.
+  const size = sizeInput.safeParse({ wide: Number(wide), deep: Number(deep) }).data ?? null;
+  const sizeOk = size !== null || (!wide && !deep);
+  // The saved pallet in use: the one the current pallet belongs to, or one picked with none open yet.
+  const group = pallet ? saved.find((g) => g.pallets.some((p) => p.id === pallet.id)) : saved.find((g) => g.key === picked);
+  const run = group && pallet ? sessionsOf(group.pallets).find((x) => x.id === sessionKey(pallet)) : undefined;
   const field = "rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
+  const button = "rounded-md border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700";
+  const time = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   return (
     <fieldset className="flex flex-col gap-2 text-sm">
       <legend className="mb-1 font-medium">Pallet</legend>
       <div className="flex flex-wrap items-center gap-2">
         <select
-          aria-label="Pallet these photos belong to"
-          value={pallet?.id ?? ""}
-          onChange={(e) => choose(open.find((p) => p.id === e.target.value) ?? null)}
-          className={field}
+          aria-label="Saved pallet these photos belong to"
+          value={adding ? NEW : (group?.key ?? "")}
+          onChange={(e) => {
+            const v = e.target.value;
+            setAdding(v === NEW);
+            if (v === NEW || v === "") {
+              setPicked(null);
+              if (v === "") choose(null);
+              return;
+            }
+            const g = saved.find((k) => k.key === v);
+            if (!g) return;
+            // A pallet in progress carries on; otherwise wait for "Start a session".
+            setPicked(g.key);
+            choose(g.open);
+          }}
+          className={`${field} max-w-full`}
         >
           <option value="">No pallet</option>
-          {open.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label} ({FLOW_LABEL[p.flow].toLowerCase()})
+          {saved.map((g) => (
+            <option key={g.key} value={g.key}>
+              {g.name} ({FLOW_LABEL[g.flow].toLowerCase()}
+              {g.size ? `, ${sizeLabel(g.size, g.layersPlanned)}` : g.layersPlanned ? `, ${g.layersPlanned} layers` : ""}) · {plural(sessionsOf(g.pallets).length, "session")}
             </option>
           ))}
+          <option value={NEW}>New pallet…</option>
         </select>
-        {!adding && (
-          <button type="button" onClick={() => setAdding(true)} className="rounded-md border border-zinc-300 px-3 py-1 dark:border-zinc-700">
-            New pallet
-          </button>
-        )}
-        {pallet && !adding && (
-          <button type="button" onClick={() => void finish()} disabled={busy} className="rounded-md border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700">
-            Finish {pallet.label}
-          </button>
-        )}
       </div>
+      {!adding && group && (
+        <div className="flex flex-wrap items-center gap-2">
+          {pallet ? (
+            <>
+              <span>
+                <span className="font-medium">Pallet {run ? run.pallets.findIndex((p) => p.id === pallet.id) + 1 : 1}</span> of the session started{" "}
+                {time(run?.startedAt ?? pallet.startedAt)}
+              </span>
+              <button
+                type="button"
+                onClick={() => void finishAndNext(pallet)}
+                disabled={busy}
+                title={`Closes this ${group.name} pallet and starts the next one in the same session`}
+                className={button}
+              >
+                Finish this pallet, start the next
+              </button>
+              <button
+                type="button"
+                onClick={() => void finishAndNext(pallet, true)}
+                disabled={busy}
+                title={`Closes this ${group.name} pallet and starts Pallet 1 of a new session`}
+                className={button}
+              >
+                Start a new session
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void start({ label: nextLabel(group.name, group.flow), flow: group.flow, layersPlanned: group.layersPlanned, size: group.size, patternId: group.patternId })
+              }
+              className="rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
+            >
+              Start a session of {group.name}
+            </button>
+          )}
+          <Link href={`/pallets?name=${encodeURIComponent(group.key)}`} className="text-zinc-400 underline">
+            Past sessions
+          </Link>
+        </div>
+      )}
       {adding && (
         <div className="flex flex-wrap items-center gap-2">
           {(["build", "breakdown"] as const).map((f) => (
@@ -150,25 +249,70 @@ export function PalletPicker({
             </label>
           ))}
           <input
-            aria-label="Pallet label"
-            placeholder={defaultLabel(flow)}
+            aria-label="Pallet name"
+            placeholder={`Name, e.g. Line A (or ${flow === "build" ? "OUT" : "IN"})`}
             value={label}
             maxLength={60}
             onChange={(e) => setLabel(e.target.value)}
-            className={`${field} w-36`}
+            className={`${field} w-56`}
           />
-          <button type="button" onClick={() => void start()} disabled={busy} className="rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50">
-            Start
+          {(
+            [
+              ["Length", wide, setWide],
+              ["Width", deep, setDeep],
+            ] as const
+          ).map(([text, value, set]) => (
+            <label key={text} className="flex items-center gap-1">
+              {text}
+              <input type="number" inputMode="numeric" min={1} max={MAX_ACROSS} value={value} onChange={(e) => set(e.target.value)} className={`${field} w-16`} />
+            </label>
+          ))}
+          <label className="flex items-center gap-1">
+            Height (layers)
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={layers}
+              onChange={(e) => {
+                const v = Math.round(Number(e.target.value));
+                if (v >= 1 && v <= 50) setLayers(v);
+              }}
+              className={`${field} w-16`}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={async () => {
+              // A typed name gets a timestamp too, so the same name can be used for pallet after pallet.
+              const made = await start({ label: label.trim() ? nextLabel(label.trim(), flow) : defaultLabel(flow), flow, layersPlanned: layers, size });
+              if (made) {
+                setAdding(false);
+                setLabel("");
+                setWide("");
+                setDeep("");
+              }
+            }}
+            disabled={busy || !sizeOk}
+            className="rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
+          >
+            Save and start the first session
           </button>
           <button type="button" onClick={() => setAdding(false)} className="text-zinc-500 underline">
             Cancel
           </button>
+          <p className="basis-full text-zinc-500">
+            In cases: length across the front, width front to back, height in layers. Leave length and width empty to have them read from
+            the layer photos.
+          </p>
         </div>
       )}
       <p className="text-zinc-600 dark:text-zinc-400">
         {pallet
           ? `Photos are saved as the ${stageOf(kind, pallet.flow)} of ${pallet.label}.`
-          : "Photos are saved on their own. Pick a pallet to build its map, or to check an incoming pallet."}
+          : group
+            ? `Start a session to save photos to ${group.name}. Each session is one pallet, kept with its own photos and result.`
+            : "Photos are saved on their own. Pick a saved pallet, or make a new one, to check pallets session by session."}
       </p>
       {error && <p className="text-red-700 dark:text-red-400">{error}</p>}
     </fieldset>

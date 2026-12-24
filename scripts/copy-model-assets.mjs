@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** Must match DAMAGE_MODEL_NAME in src/lib/vision/carton-model.ts. */
-const DAMAGE_MODEL = "damage-mobilenet-v3-large";
+const DAMAGE_MODEL = "damage-mobilenet-v3-large-v4";
 const files = [
   { from: "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", to: "public/ort/ort-wasm-simd-threaded.wasm", required: true },
   { from: "node_modules/@techstark/opencv-js/dist/opencv.js", to: "public/opencv/opencv.js", required: true },

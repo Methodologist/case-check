@@ -8,7 +8,7 @@ import { getSignedIn } from "@/lib/backend/server";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function GET(_request: Request, ctx: RouteContext<"/api/checks/[id]/[file]">) {
+export async function GET(request: Request, ctx: RouteContext<"/api/checks/[id]/[file]">) {
   const { id, file } = await ctx.params;
   if (!UUID.test(id) || (file !== "photo" && file !== "found")) return new Response("Not found", { status: 404 });
   const user = await getSignedIn();
@@ -21,6 +21,13 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/checks/[id]
   const bytes = await getPhoto(key);
   if (!bytes) return new Response("Not found", { status: 404 });
   return new Response(bytes as BodyInit, {
-    headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=86400, immutable" },
+    headers: {
+      "content-type": "image/jpeg",
+      // The photo never changes. What was found on it is drawn again when it is re-checked, under a new key:
+      // a link with its version (?v=, see pictureUrl) always means that one picture, so it is kept for good;
+      // one without is asked for again each time, so it is never an older picture.
+      "cache-control":
+        file === "photo" ? "private, max-age=86400, immutable" : new URL(request.url).searchParams.has("v") ? "private, max-age=31536000, immutable" : "private, no-cache",
+    },
   });
 }

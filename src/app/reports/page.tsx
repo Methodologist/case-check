@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { LocalTime } from "@/components/local-time";
+import { withFrom } from "@/lib/back-link";
 import { getSignedIn } from "@/lib/backend/server";
 import { dbSource } from "@/lib/records/db-source";
 import { loadShiftReport } from "@/lib/reports/load";
@@ -121,7 +122,7 @@ async function Report({ searchParams }: { searchParams: PageProps<"/reports">["s
           <ul className="flex flex-col gap-1 text-sm">
             {r.problems.map((p) => (
               <li key={p.id}>
-                <Link href={`/checks/${p.id}`} className="underline">
+                <Link href={withFrom(`/checks/${p.id}`, "/reports")} className="underline">
                   <LocalTime iso={p.capturedAt} />
                 </Link>{" "}
                 {p.stage}

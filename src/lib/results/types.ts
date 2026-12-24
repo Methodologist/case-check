@@ -40,6 +40,10 @@ export interface Finding {
    * captures; sample results have no photo and leave it out.
    */
   area?: Area;
+  /** For damage: the part of the case the model looked hardest at, a rough patch rather than a tear's outline. */
+  spot?: Area;
+  /** For a gap between two cases: how wide it is, as a share of a case's width. */
+  share?: number;
 }
 
 /** A box in a photo, as fractions (0 to 1) of the photo's width and height. */

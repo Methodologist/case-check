@@ -4,8 +4,9 @@ import { damageFinding, judgeDamage } from "@/lib/results/judge";
 import type { Area, Finding, Verdict } from "@/lib/results/types";
 import type { CartonResult } from "@/lib/vision/carton-model";
 import type { Box } from "@/lib/vision/carton-seg";
+import { damageSpot } from "@/lib/vision/damage";
 import { inputPixelPx, touchesEdge } from "@/lib/vision/measure";
-import type { DamageCheck, Orientation } from "./capture-client";
+import type { DamageCheck, Orientation } from "./photo-check";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -35,6 +36,8 @@ export function checkDamage(
   result: CartonResult,
   orientation: Orientation | null,
   joinedCases: number[],
+  /** What each case is called ("2-3" on a layer); 1, 2, 3 in photo order if not given. */
+  name: (i: number) => string = (i) => String(i + 1),
 ): { damage: DamageCheck | null; damageNote: string | null } {
   const run = result.damage;
   const n = result.cartons.length;
@@ -60,11 +63,12 @@ export function checkDamage(
       return null;
     }
     const slot = slotOf(i, orientation);
-    const who = slot ? `Case in slot ${slot}` : `Case ${i + 1}`;
+    const who = slot ? `Case in slot ${slot}` : `Case ${name(i)}`;
     const f = damageFinding(c.damage.score, who, c.damage.lowest);
     if (f) {
-      findings.push({ ...f, area: areaOf(c.box, result), ...(slot ? { slot } : {}) });
-      flagged.push(slot ? `slot ${slot}` : String(i + 1));
+      const spot = damageSpot(c.damage, c.box);
+      findings.push({ ...f, area: areaOf(c.box, result), ...(spot ? { spot: areaOf(spot, result) } : {}), ...(slot ? { slot } : {}) });
+      flagged.push(slot ? `slot ${slot}` : name(i));
     }
     return judgeDamage(c.damage.score, c.damage.lowest);
   });

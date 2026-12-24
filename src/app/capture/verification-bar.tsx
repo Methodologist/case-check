@@ -1,0 +1,215 @@
+"use client";
+
+/**
+ * The guided sequence on the camera page: Pallet Build Verification (each layer from above, then
+ * the four sides) or Inbound Pallet Audit (the four sides, then each layer from the top down). It
+ * sets what the next photo is; each saved photo moves it on to the next step.
+ */
+import Link from "next/link";
+import { useState } from "react";
+import { VerdictIcon } from "@/components/verdict";
+import type { LinePallet } from "@/lib/records/types";
+import {
+  DEFAULT_LAYERS,
+  RESULT_LABEL,
+  stepLabel,
+  VERIFICATION_NAME,
+  verificationSteps,
+  type Step,
+} from "@/lib/records/verification";
+import type { Verdict } from "@/lib/results/types";
+
+export interface VerifyRun {
+  /** Changes with every start, so a photo from an earlier run never moves this one on. */
+  run: number;
+  palletId: string;
+  steps: Step[];
+  /** The step being photographed; steps.length once all are done. */
+  at: number;
+  done: ({ id: string; verdict: Verdict } | null)[];
+}
+
+const RANK: Record<Verdict, number> = { pass: 0, review: 1, fail: 2 };
+
+export function startRun(pallet: LinePallet, layers: number, run: number): VerifyRun {
+  const steps = verificationSteps(pallet.flow, layers);
+  return { run, palletId: pallet.id, steps, at: 0, done: steps.map(() => null) };
+}
+
+/** A photo for step `index` of run `run` was saved: record it and move to the next step not yet done. */
+export function stepSaved(v: VerifyRun | null, run: number, index: number, id: string, verdict: Verdict): VerifyRun | null {
+  if (!v || v.run !== run || index >= v.steps.length) return v;
+  const done = v.done.map((d, i) => (i === index ? { id, verdict } : d));
+  // Retaking an earlier step replaces it without jumping back; otherwise go to the next open step.
+  let at = v.at;
+  if (index === v.at) {
+    at = v.at + 1;
+    while (at < v.steps.length && done[at]) at++;
+  }
+  return { ...v, done, at };
+}
+
+export function stepHint(step: Step, flow: LinePallet["flow"]): string {
+  if (step.kind === "layer") {
+    return flow === "build"
+      ? `Straight down onto layer ${step.layer} once it is placed, the whole layer in frame.`
+      : `Straight down onto layer ${step.layer} before it is picked, the whole layer in frame.`;
+  }
+  const where = { front: "the front", right: "the right side", back: "the back", left: "the left side" }[step.face];
+  return `Face ${where} of the pallet, the whole stack in frame from the pallet up. ${step.face === "front" ? "The front is the side the labels or the operator face." : "Walk round to the right from the last side."}`;
+}
+
+export function VerificationBar({
+  pallet,
+  signedIn,
+  run,
+  onStart,
+  onGo,
+  onStop,
+  onNext,
+  busy,
+}: {
+  pallet: LinePallet | null;
+  signedIn: boolean;
+  run: VerifyRun | null;
+  onStart: (layers: number) => void;
+  /** Jump to a step (back, skip, or retake). */
+  onGo: (index: number) => void;
+  onStop: () => void;
+  /** Finish this pallet and start the next one like it, with its own sequence. */
+  onNext: () => void;
+  busy: boolean;
+}) {
+  const [layers, setLayers] = useState<number | null>(null);
+  if (!signedIn || !pallet) return null;
+  const name = VERIFICATION_NAME[pallet.flow];
+  const field = "rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
+
+  if (!run) {
+    const n = layers ?? pallet.layersPlanned ?? DEFAULT_LAYERS;
+    return (
+      <section className="panel flex flex-col gap-2 p-3 text-sm">
+        <h2 className="font-medium">{name}</h2>
+        <p className="text-zinc-600 dark:text-zinc-400">
+          {pallet.flow === "build"
+            ? "A guided set of photos that confirms the whole pallet: each layer from above as it is placed, then each of the four sides at the end of the line."
+            : "A guided set of photos for an incoming pallet: each of the four sides on arrival, then each layer from the top down, before it is picked."}{" "}
+          Each photo is saved to {pallet.label} and the next step comes up on its own.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {pallet.layersPlanned ? (
+            <span>
+              {pallet.layersPlanned} layer{pallet.layersPlanned === 1 ? "" : "s"}
+            </span>
+          ) : (
+          <label className="flex items-center gap-2">
+            Layers
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={n}
+              onChange={(e) => {
+                const v = Math.round(Number(e.target.value));
+                if (v >= 1 && v <= 20) setLayers(v);
+              }}
+              className={`${field} w-16`}
+            />
+          </label>
+          )}
+          <button type="button" onClick={() => onStart(n)} className="rounded-md bg-foreground px-3 py-1 font-medium text-background">
+            Start {name}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  const finished = run.at >= run.steps.length;
+  const verdicts = run.done.filter((d): d is NonNullable<typeof d> => d !== null).map((d) => d.verdict);
+  const worst = verdicts.reduce<Verdict | null>((a, b) => (a === null || RANK[b] > RANK[a] ? b : a), null);
+  const skipped = run.done.filter((d) => d === null).length;
+  const result = finished && skipped === 0 ? (worst === "fail" ? "rejected" : worst === "review" ? "review" : "verified") : null;
+  const step = run.steps[run.at];
+
+  return (
+    <section className="panel flex flex-col gap-3 p-3 text-sm" aria-labelledby="verify-title">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="verify-title" className="font-medium">
+          {name}: {pallet.label}
+        </h2>
+        <button type="button" onClick={onStop} className="text-zinc-500 underline">
+          Stop
+        </button>
+      </div>
+      {step ? (
+        <div role="status" className="flex flex-col gap-1">
+          <p className="text-base font-semibold">
+            Step {run.at + 1} of {run.steps.length}: {stepLabel(step, pallet.flow)}
+          </p>
+          <p className="text-zinc-600 dark:text-zinc-400">{stepHint(step, pallet.flow)}</p>
+        </div>
+      ) : (
+        <div role="status" className="flex flex-col gap-1">
+          <p className="text-base font-semibold">
+            {result ? `${RESULT_LABEL[result]}` : `Done, with ${skipped} step${skipped === 1 ? "" : "s"} skipped`}
+          </p>
+          <p className="text-zinc-600 dark:text-zinc-400">
+            {result === "verified"
+              ? "Every layer and side passed."
+              : result
+                ? "Open the pallet to see which cases and sides need attention."
+                : "Tap a skipped step to take it now."}{" "}
+            <Link href={`/pallets/${pallet.id}`} className="underline">
+              See {pallet.label} in 3D
+            </Link>
+          </p>
+          <div>
+            <button
+              type="button"
+              onClick={onNext}
+              disabled={busy}
+              className="mt-1 rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
+            >
+              Finish {pallet.label}, start the next
+            </button>
+          </div>
+        </div>
+      )}
+      <ol className="flex flex-wrap gap-1.5">
+        {run.steps.map((s, i) => {
+          const d = run.done[i];
+          const current = i === run.at;
+          return (
+            <li key={i}>
+              <button
+                type="button"
+                onClick={() => onGo(i)}
+                aria-current={current ? "step" : undefined}
+                title={`${stepLabel(s, pallet.flow)}${d ? "" : " (not taken)"}`}
+                className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
+                  current ? "border-foreground bg-foreground text-background" : "border-zinc-600 text-zinc-300"
+                }`}
+              >
+                {d ? <VerdictIcon verdict={d.verdict} /> : null}
+                {s.kind === "layer" ? `L${s.layer}` : { front: "Front", right: "Right", back: "Back", left: "Left" }[s.face]}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      {step && (
+        <div className="flex gap-3">
+          {run.at > 0 && (
+            <button type="button" onClick={() => onGo(run.at - 1)} className="underline">
+              Back a step
+            </button>
+          )}
+          <button type="button" onClick={() => onGo(run.at + 1)} className="underline">
+            Skip this step
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

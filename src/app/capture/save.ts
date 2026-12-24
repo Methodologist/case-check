@@ -4,8 +4,10 @@
  */
 import { worst } from "@/components/verdict";
 import type { SavedCheckInput } from "@/lib/checks/saved";
+import type { SavedLayout } from "@/lib/records/stack";
+import type { Face } from "@/lib/records/verification";
 import type { Area, CheckKind, Finding, Verdict } from "@/lib/results/types";
-import type { PhotoCheck } from "./capture-client";
+import type { PhotoCheck } from "./photo-check";
 
 export interface Shrunk {
   blob: Blob;
@@ -38,7 +40,7 @@ export async function canvasJpeg(canvas: HTMLCanvasElement): Promise<Blob | null
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-function clampArea(a: Area): Area {
+export function clampArea(a: Area): Area {
   const x = clamp01(a.x);
   const y = clamp01(a.y);
   return { x, y, w: clamp01(Math.min(a.w, 1 - x)), h: clamp01(Math.min(a.h, 1 - y)) };
@@ -54,8 +56,46 @@ export function overallVerdict(check: PhotoCheck): Verdict {
   return worst(check.orientation?.verdict, check.damage?.verdict, n > 0 && !check.damage && check.damageNote ? "review" : null) ?? "review";
 }
 
+const round4 = (v: number) => Math.round(v * 10_000) / 10_000;
+
+/**
+ * Every case the camera found, where it was in the photo and how its checks judged it, so the
+ * pallet's 3D view can draw each case (stack.ts reads it back). Each case keeps its code ("2-3"),
+ * which the findings' text refers to, so every view names it as the photo did.
+ */
+export function layoutOf(check: PhotoCheck): SavedLayout | null {
+  const { result, orientation, damage } = check;
+  if (!result.cartons.length || !result.width || !result.height) return null;
+  return {
+    aspect: round4(result.width / result.height),
+    cases: result.cartons.map((c, i) => {
+      const a = clampArea({
+        x: c.box[0] / result.width,
+        y: c.box[1] / result.height,
+        w: (c.box[2] - c.box[0]) / result.width,
+        h: (c.box[3] - c.box[1]) / result.height,
+      });
+      const mark = orientation?.marks.find((m) => m.index === i);
+      const slot = orientation?.basis === "layer" ? Number(mark?.text.match(/^Slot (\d+)/)?.[1]) : NaN;
+      return {
+        x: round4(a.x),
+        y: round4(a.y),
+        w: round4(a.w),
+        h: round4(a.h),
+        v: worst(mark?.verdict, damage?.cases[i]) ?? null,
+        ...(check.names?.[i] ? { name: check.names[i] } : {}),
+        ...(Number.isInteger(slot) ? { slot } : {}),
+      };
+    }),
+  };
+}
+
+/** Each case's damage score, by index; null where the case wasn't judged. */
+export const damageScores = ({ result, damage }: Pick<PhotoCheck, "result" | "damage">): (number | null)[] =>
+  result.cartons.map((c, i) => (c.damage && damage?.cases[i] ? Math.round(c.damage.score * 100) / 100 : null));
+
 export function toSavedInput(
-  shot: { kind: CheckKind; layer: number | null; takenAt: string; auto: boolean; palletId?: string | null },
+  shot: { kind: CheckKind; layer: number | null; takenAt: string; auto: boolean; palletId?: string | null; side?: Face | null },
   check: PhotoCheck,
   photo: { width: number; height: number },
 ): SavedCheckInput {
@@ -65,6 +105,7 @@ export function toSavedInput(
     ...f,
     detail: f.detail.slice(0, 500),
     ...(f.area ? { area: clampArea(f.area) } : {}),
+    ...(f.spot ? { spot: clampArea(f.spot) } : {}),
   }));
   const ran = [orientation?.summary, damage?.summary].filter((t): t is string => !!t);
   const summary = ran.length
@@ -96,10 +137,13 @@ export function toSavedInput(
       checks: { alignment: orientation?.verdict ?? null, damage: damage?.verdict ?? null },
       damageModel: result.damage.status === "ran" ? result.damage.model : null,
       // Only cases the damage check judged: a cut-off case's score is not a reading of the case.
-      damageScores: result.cartons.map((c, i) => (c.damage && damage?.cases[i] ? Math.round(c.damage.score * 100) / 100 : null)),
+      damageScores: damageScores(check),
       modelMs: result.ms,
       scores: result.cartons.map((c) => Math.round(c.score * 100) / 100),
       auto: shot.auto,
+      layout: layoutOf(check),
+      // Which side of the pallet, when the photo was a step of the guided sequence.
+      ...(shot.kind === "pallet" && shot.side ? { side: shot.side } : {}),
     },
     photoWidth: photo.width,
     photoHeight: photo.height,

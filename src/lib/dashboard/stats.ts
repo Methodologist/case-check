@@ -7,7 +7,7 @@ import type { CheckKind, FindingCode, Verdict } from "@/lib/results/types";
 
 /** The columns the dashboard reads from each saved check. */
 export const DASHBOARD_COLUMNS =
-  "id, captured_at, kind, layer, verdict, summary, cases_found, findings, overlay_key, photo_key, model_ms:details->modelMs";
+  "id, captured_at, kind, layer, verdict, summary, cases_found, findings, overlay_key, photo_key, model_ms:details->modelMs, layout:details->layout";
 
 /** Most rows one dashboard view reads. */
 export const DASHBOARD_ROW_LIMIT = 2000;
@@ -25,6 +25,8 @@ export interface DashboardRow {
   photo_key: string | null;
   /** How long the carton model took on the phone, from the saved details; absent on some checks. */
   model_ms: unknown;
+  /** Where the cases are in the picture (details.layout), to frame it on them; absent on older checks. */
+  layout?: unknown;
 }
 
 export const RANGES = {

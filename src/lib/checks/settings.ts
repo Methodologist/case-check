@@ -4,7 +4,8 @@
  */
 import { z } from "zod";
 
-export const newKeyInput = z.object({ name: z.string().trim().min(1).max(60) });
+/** `code`: from the authenticator app, needed when the user has two-factor on. */
+export const newKeyInput = z.object({ name: z.string().trim().min(1).max(60), code: z.string().max(20).optional() });
 
 export const NOTIFY_ON = ["fail", "review"] as const;
 export type NotifyOn = (typeof NOTIFY_ON)[number];

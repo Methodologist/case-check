@@ -2,23 +2,28 @@
  * The damage check's geometry: which part of the photo each case's crop covers, how it is fitted
  * into the model's square input, and how the model's coarse heatmap maps back onto the photo.
  *
- * The crop and fit match training/prepare_damage.py (8% margin round the case's box, clipped to the
- * photo, then letterboxed with grey 114), so the model sees cases framed as it learned them.
+ * The fit matches training/prepare_damage.py (clipped to the photo, then letterboxed with grey 114).
+ * The margin round the case is smaller than training's 8%: see DAMAGE_MARGIN.
  */
 import type { Box, Pt } from "./carton-seg";
 
 /** The damage model's input size (pixels square). */
 export const DAMAGE_INPUT = 224;
-/** Margin added round each case's box before cropping, as a fraction of its width and height. */
-export const DAMAGE_MARGIN = 0.08;
+/**
+ * Margin added round each case's box before cropping, as a fraction of its width and height. At
+ * training's 8% the crop takes in the floor, the dark gap and the next case, and on our own photos the
+ * model took those for damage: 22 of 334 intact cases flagged, against 7 to 10 at 2 to 4%, with the
+ * public test set's damage caught as often (23 to 24 of 406 missed, 23 before). At 0 it gets worse again.
+ */
+export const DAMAGE_MARGIN = 0.03;
 /**
  * Other framings a case about to be rejected is scored at: tighter, looser, and nudged 3% of its
  * size each way. On one of our own photos the model's score swung from 0.15 to 0.99 with a 10 px
  * move of the crop, so a reject must hold at every one. dx, dy: fractions of the box's size.
  */
 export const STEADY_VIEWS: readonly { margin: number; dx: number; dy: number }[] = [
-  { margin: 0.04, dx: 0, dy: 0 },
-  { margin: 0.12, dx: 0, dy: 0 },
+  { margin: 0, dx: 0, dy: 0 },
+  { margin: 0.06, dx: 0, dy: 0 },
   { margin: DAMAGE_MARGIN, dx: -0.03, dy: 0 },
   { margin: DAMAGE_MARGIN, dx: 0.03, dy: 0 },
   { margin: DAMAGE_MARGIN, dx: 0, dy: -0.03 },
@@ -159,4 +164,35 @@ export function mirrorPlanes(data: Float32Array, size = DAMAGE_INPUT): Float32Ar
 /** A heatmap (n x n, row by row) mirrored left to right, to line a mirrored look up with the photo. */
 export function mirrorCam(cam: Float32Array, n: number): Float32Array {
   return mirrorPlanes(cam, n);
+}
+
+/**
+ * Where on the case the model looked hardest, as a box in photo pixels: the joined-up cells round its
+ * strongest one that reach half its range. Coarse (each cell covers a good part of the case), so it says
+ * which part to look at, not where a tear starts and ends. Null when the heatmap is flat.
+ */
+export function damageSpot(d: CartonDamage, box: Box, size = DAMAGE_INPUT): Box | null {
+  const n = d.camSize;
+  const cell = size / n;
+  const toPhoto = (i: number, j: number): Pt => ({ x: (i * cell - d.fit.padX) / d.fit.scale + d.crop.x, y: (j * cell - d.fit.padY) / d.fit.scale + d.crop.y });
+  // Only cells whose centre is on the case: the rest is padding, floor or the next case.
+  const on = (i: number, j: number) => {
+    const p = toPhoto(i + 0.5, j + 0.5);
+    return i >= 0 && j >= 0 && i < n && j < n && p.x >= box[0] && p.x <= box[2] && p.y >= box[1] && p.y <= box[3];
+  };
+  const cells = Array.from({ length: n * n }, (_, k) => k).filter((k) => on(k % n, Math.floor(k / n)));
+  if (!cells.length) return null;
+  const top = cells.reduce((a, b) => (d.cam[b] > d.cam[a] ? b : a));
+  const low = Math.min(...cells.map((k) => d.cam[k]));
+  if (d.cam[top] - low < 1e-6) return null;
+  const bar = (d.cam[top] + low) / 2;
+  const region = new Set([top]);
+  // A Set visits what is added while it is being walked, so this spreads until nothing next to it qualifies.
+  for (const k of region) {
+    const i = k % n, j = Math.floor(k / n);
+    for (const [a, b] of [[i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]]) if (on(a, b) && d.cam[b * n + a] >= bar) region.add(b * n + a);
+  }
+  const is = [...region].map((k) => k % n), js = [...region].map((k) => Math.floor(k / n));
+  const a = toPhoto(Math.min(...is), Math.min(...js)), b = toPhoto(Math.max(...is) + 1, Math.max(...js) + 1);
+  return [Math.max(box[0], a.x), Math.max(box[1], a.y), Math.min(box[2], b.x), Math.min(box[3], b.y)];
 }

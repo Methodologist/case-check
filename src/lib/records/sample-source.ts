@@ -16,6 +16,7 @@ function toCheck(r: CheckResult): LineCheck {
     findings: r.findings,
     hasPhoto: r.photo !== null,
     hasOverlay: false,
+    overlayVersion: null,
     sample: true,
   };
   if (r.kind === "case") {
@@ -73,6 +74,7 @@ export function sampleSource(data: SampleData = buildSample()): LineSource {
       layersPlanned: p.layersPlanned,
       startedAt: p.startedAt,
       finishedAt: p.finishedAt,
+      archivedAt: null, size: null, sessionId: null,
     }))
     .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt));
   return {

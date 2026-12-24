@@ -2,11 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { FocusFrame } from "@/components/focus-frame";
 import { LocalTime } from "@/components/local-time";
 import { CheckBadge, VerdictBadge } from "@/components/verdict";
 import { KIND_LABEL } from "@/lib/format";
 import { getSignedIn } from "@/lib/backend/server";
-import type { CheckRow } from "@/lib/checks/saved";
+import { backFrom, type BackLink } from "@/lib/back-link";
+import { focusOfCheck } from "@/lib/checks/focus";
+import { type CheckRow, pictureUrl } from "@/lib/checks/saved";
 import { FINDING_LABELS } from "@/lib/results/judge";
 import type { Verdict } from "@/lib/results/types";
 import { deleteCheck } from "./actions";
@@ -22,21 +25,39 @@ function checkVerdict(checks: unknown, name: string): Verdict | null | undefined
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export default function SavedCheckPage({ params }: PageProps<"/checks/[id]">) {
+export default function SavedCheckPage({ params, searchParams }: PageProps<"/checks/[id]">) {
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-8">
-      <Link href="/checks" className="text-sm text-zinc-600 underline dark:text-zinc-400">
-        ← Saved checks
-      </Link>
       <Suspense fallback={<p className="text-zinc-500">Loading…</p>}>
-        <Detail params={params} />
+        <Detail params={params} searchParams={searchParams} />
       </Suspense>
     </main>
   );
 }
 
-async function Detail({ params }: { params: PageProps<"/checks/[id]">["params"] }) {
+/**
+ * Back to the page the check was opened from (a pallet, a session, the saved checks...), and to the check's
+ * own pallet when that is somewhere else.
+ */
+function BackLinks({ back, pallet }: { back: BackLink; pallet: { id: string; label: string } | null }) {
+  const own = pallet && !back.href.startsWith(`/pallets/${pallet.id}`) ? pallet : null;
+  return (
+    <nav aria-label="Back" className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-zinc-600 dark:text-zinc-400">
+      <Link href={back.href} className="underline">
+        ← {back.label === "Pallet" && pallet && back.href === `/pallets/${pallet.id}` ? `Pallet ${pallet.label}` : back.label}
+      </Link>
+      {own && (
+        <Link href={`/pallets/${own.id}`} className="underline">
+          Its pallet: {own.label}
+        </Link>
+      )}
+    </nav>
+  );
+}
+
+async function Detail({ params, searchParams }: Pick<PageProps<"/checks/[id]">, "params" | "searchParams">) {
   const { id } = await params;
+  const back = backFrom((await searchParams).from) ?? { href: "/checks", label: "Saved checks" };
   if (!UUID.test(id)) notFound();
   const user = await getSignedIn();
   if (!user) {
@@ -52,16 +73,23 @@ async function Detail({ params }: { params: PageProps<"/checks/[id]">["params"] 
   const { data } = await user.db.from("checks").select("*").eq("id", id).maybeSingle();
   const r = data as CheckRow | null;
   if (!r) notFound();
+  const { data: pallet } = r.pallet_id ? await user.db.from("pallets").select("id, label").eq("id", r.pallet_id).maybeSingle() : { data: null };
   const d = r.details as Record<string, unknown>;
   const notes = [d.note, d.orientationNote, d.damageNote].filter((n): n is string => typeof n === "string" && n.length > 0);
   const size = d.measurement as { lengthMm: number; widthMm: number; resolutionMm: number } | null | undefined;
   const markers = Array.isArray(d.markers) ? (d.markers as number[]) : [];
   const caption = "text-xs font-medium uppercase tracking-wide text-zinc-500";
+  // Both pictures are shown framed on the cases and what was marked; each link opens the whole picture.
+  const focus = focusOfCheck(d, r.findings);
+  const frame = "rounded-md bg-zinc-100 dark:bg-zinc-900";
+  const whole = focus ? "Open the whole picture" : undefined;
   const alignment = checkVerdict(d.checks, "alignment");
   const damage = checkVerdict(d.checks, "damage");
+  const again = (Array.isArray(d.rechecks) ? d.rechecks.at(-1) : null) as { at: string; drawn: boolean; both?: boolean; alignment?: boolean; was: { verdict: Verdict } } | null;
 
   return (
     <>
+      <BackLinks back={back} pallet={pallet as { id: string; label: string } | null} />
       <header className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">
           {KIND_LABEL[r.kind]} check{r.layer ? `, layer ${r.layer}` : ""}
@@ -81,19 +109,23 @@ async function Detail({ params }: { params: PageProps<"/checks/[id]">["params"] 
         {r.photo_key && (
           <figure className="flex flex-col gap-1">
             <figcaption className={caption}>Photo</figcaption>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={`/api/checks/${r.id}/photo`} alt="The photo as taken" className="w-full rounded-md bg-zinc-100 dark:bg-zinc-900" />
+            <a href={`/api/checks/${r.id}/photo`} target="_blank" rel="noopener" title={whole}>
+              <FocusFrame focus={focus} className={frame}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {(cls) => <img src={`/api/checks/${r.id}/photo`} alt="The photo as taken" className={cls} />}
+              </FocusFrame>
+            </a>
           </figure>
         )}
         {r.overlay_key && (
           <figure className="flex flex-col gap-1">
             <figcaption className={caption}>What it found</figcaption>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={`/api/checks/${r.id}/found`}
-              alt={`What the checks found: ${r.summary}`}
-              className="w-full rounded-md bg-zinc-100 dark:bg-zinc-900"
-            />
+            <a href={pictureUrl(r.id, "found", r.overlay_key)} target="_blank" rel="noopener" title={whole}>
+              <FocusFrame focus={focus} className={frame}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {(cls) => <img src={pictureUrl(r.id, "found", r.overlay_key)} alt={`What the checks found: ${r.summary}`} className={cls} />}
+              </FocusFrame>
+            </a>
           </figure>
         )}
       </div>
@@ -107,6 +139,14 @@ async function Detail({ params }: { params: PageProps<"/checks/[id]">["params"] 
           </p>
         )}
         <p>{r.summary}</p>
+        {again && (
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            {again.both ? "Alignment and damage checked again" : "Damage checked again"} <LocalTime iso={again.at} withDate />. The result before was{" "}
+            {again.was.verdict}.
+            {!again.drawn && " The picture of what was found is still the first check's: press Re-check to draw it anew."}
+            {again.drawn && again.alignment === false && " The picture shows the cases and the new damage result; the alignment result is in the text."}
+          </p>
+        )}
         {r.findings.length > 0 && (
           <ul className="ml-5 list-disc text-sm">
             {r.findings.map((f, i) => (

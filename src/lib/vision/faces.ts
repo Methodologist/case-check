@@ -23,6 +23,7 @@
 import type { Verdict } from "../results/types";
 import type { Box, Letterbox } from "./carton-seg";
 import type { MaskPixels } from "./edge-angle";
+import type { Seam } from "./seam";
 
 /** Where a case's faces are, across the picture. x values in image pixels. */
 export interface FaceSplit {
@@ -213,10 +214,17 @@ export interface FaceGap {
   b: number;
   /** Space between the two fronts, in photo pixels (negative: they overlap in the picture). */
   gapPx: number;
-  /** gapPx as a share of the two fronts' average width. */
+  /** The gap as a share of the two fronts' average width, at its widest. */
   share: number;
+  /** When the gap followed from top to bottom is the wider reading: which end is widest, and its edges. */
+  seam: { widest: "top" | "bottom"; middleShare: number; corners: Seam["corners"] } | null;
   /** Whether a side face shows between them (one of them turned, or not pushed in line). */
   sideShowing: boolean;
+  /**
+   * The outlines are apart but nothing between them is darker than the cases (tape or a label over the
+   * seam): the gap can't be measured, so it is a review at most, never a fail from the outlines alone.
+   */
+  covered: boolean;
   verdict: Verdict;
   /** Where to draw it: the gap's x range and the rows the two cases share, photo pixels. */
   x0: number;
@@ -251,16 +259,33 @@ export interface FaceAlignment {
   unclear: number[];
 }
 
+/**
+ * The cases as seen from above (a layer photo): only their tops show, so no side face can appear between
+ * two of them. A "side" the face split finds there is tape or print at a case's edge, whose bright edge
+ * reads as a crease (on our photos it came and went with a pixel of resizing), so each case's whole
+ * outline is its top, and gaps are measured from the outlines and the seam between them.
+ */
+export function topsOnly<T extends { faces: FaceSplit | null }>(cases: readonly T[]): T[] {
+  return cases.map((c) => (c.faces ? { ...c, faces: { ...c.faces, crease: null, side: null, front: [c.faces.left, c.faces.right] as [number, number] } } : c));
+}
+
 const level = (share: number): Verdict => (share > FACE_GAP.fail ? "fail" : share > FACE_GAP.review ? "review" : "pass");
 
 /**
  * Group cases into rows (boxes overlapping by at least half their height), measure the space
  * between each pair of neighbouring fronts, and look for end cases whose outer side shows.
  * `photoWidth` locates the camera: on the photo's centre line (an uncropped photo).
+ * `seamOf` follows the gap between two neighbours from top to bottom (seam.ts), if it can be seen.
+ * A gap open at one end only is a review, however wide that end: the case is a little turned. It
+ * is a fail when the gap is over the fail limit halfway up too, so the cases really are apart.
+ * A seam followed narrower than the space between the fronts means the outlines stopped short of
+ * the cases' edges (tape, a label or print over the seam), so the seam is the reading, unless a side
+ * face shows between them: then the light strip is a turned case's side, and the fronts' gap stands.
  */
 export function faceAlignment(
   cases: readonly { box: Box; faces: FaceSplit | null; score?: number }[],
   photoWidth: number,
+  seamOf?: (a: number, b: number) => Seam | "covered" | null,
 ): FaceAlignment {
   const idx = cases.flatMap((c, i) => (c.faces && (c.score ?? 1) >= MIN_ALIGN_SCORE ? [i] : [])).sort((i, j) => cases[i].box[1] + cases[i].box[3] - cases[j].box[1] - cases[j].box[3]);
   const rows: { members: number[]; y0: number; y1: number }[] = [];
@@ -282,14 +307,31 @@ export function faceAlignment(
       const fa = cases[a].faces!, fb = cases[b].faces!;
       const gapPx = fb.front[0] - fa.front[1];
       const width = (fa.front[1] - fa.front[0] + fb.front[1] - fb.front[0]) / 2;
-      const share = gapPx / width;
-      const verdict = level(share);
+      const fronts = gapPx / width;
+      const found = seamOf?.(a, b) ?? null;
+      const s = found === "covered" ? null : found;
+      const sideShowing = fa.side === "right" || fb.side === "left";
+      const widest = s ? Math.max(s.top, s.bottom) / width : 0;
+      // The outlines stopped short of the cases' edges: the seam between them is narrower than they say.
+      const short = !!s && !sideShowing && widest < fronts;
+      const seam = s && (widest > fronts || short) ? { widest: s.top > s.bottom ? ("top" as const) : ("bottom" as const), middleShare: s.middle / width, corners: s.corners } : null;
+      const share = seam ? widest : fronts;
+      const covered = found === "covered" && !sideShowing && level(fronts) !== "pass";
+      const verdict: Verdict = covered
+        ? "review"
+        : seam && level(Math.max(short ? 0 : fronts, seam.middleShare)) !== "fail"
+          ? widest > FACE_GAP.review
+            ? "review"
+            : "pass"
+          : level(share);
       gaps.push({
         a,
         b,
         gapPx,
         share,
-        sideShowing: fa.side === "right" || fb.side === "left",
+        seam,
+        sideShowing,
+        covered,
         verdict,
         x0: fa.front[1],
         x1: fb.front[0],

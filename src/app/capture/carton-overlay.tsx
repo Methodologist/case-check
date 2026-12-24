@@ -8,7 +8,8 @@ import type { Verdict } from "@/lib/results/types";
 import { caseRect } from "@/lib/vision/layer";
 import { fitOutline, insetPolygon } from "@/lib/vision/outline-fit";
 import { IGNORED_TEXT } from "@/lib/vision/stack-grid";
-import type { PhotoCheck } from "./capture-client";
+import type { PhotoCheck } from "./photo-check";
+import { caseName } from "./case-name";
 
 /** Distinct, bright colours that read on top of brown cardboard. */
 const COLOURS: [number, number, number][] = [
@@ -33,7 +34,7 @@ const UNCHECKED: [number, number, number] = [161, 161, 170];
 const DAMAGE_TAG: Record<Exclude<Verdict, "pass">, string> = { review: "! Review", fail: "✕ Fail" };
 
 /**
- * The photo with each case the model found shaded, outlined and numbered (1 = most confident), the
+ * The photo with each case the model found shaded, outlined and named by its code ("2-3" on a layer), the
  * markers OpenCV found, and, when a case was measured, its measured rectangle and size. Cases the
  * damage check flagged get a heatmap of where the model sees damage and a tag with their score and
  * verdict, in the verdict's colour (amber to look at, red rejected); they keep their original box.
@@ -44,21 +45,30 @@ export function CartonOverlay({
   label,
   onDrawn,
   showHeat = true,
+  plain = false,
+  className = "h-auto w-full rounded-md bg-zinc-100 dark:bg-zinc-900",
 }: {
   url: string;
   check: PhotoCheck;
   label: string;
+  /**
+   * A saved photo drawn again: a case without an alignment mark is outlined in calm grey with its saved
+   * name, not in a colour of its own with the model's confidence (that view is for the live camera).
+   */
+  plain?: boolean;
   /** Draw the damage heatmap on flagged cases (the dashed box and score stay either way). */
   showHeat?: boolean;
   /** Called with the canvas once it is drawn (the camera page saves it with the photo). */
   onDrawn?: (canvas: HTMLCanvasElement) => void;
+  /** How the canvas is shown (the drawing and what is saved stay the whole photo). */
+  className?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onDrawnRef = useRef(onDrawn);
   useEffect(() => {
     onDrawnRef.current = onDrawn;
   });
-  const { result, markers, measurement, orientation, ignored, damage } = check;
+  const { result, markers, measurement, orientation, ignored, damage, names } = check;
 
   useEffect(() => {
     const img = new Image();
@@ -80,7 +90,7 @@ export function CartonOverlay({
       // With an orientation check, each case is shaded by its verdict; otherwise by its number.
       const markOf = new Map(orientation?.marks.map((m) => [m.index, m]));
       const colourOf = (i: number) =>
-        orientation ? (markOf.has(i) ? VERDICT_RGB[markOf.get(i)!.verdict] : UNCHECKED) : COLOURS[i % COLOURS.length];
+        orientation ? (markOf.has(i) ? VERDICT_RGB[markOf.get(i)!.verdict] : UNCHECKED) : plain ? UNCHECKED : COLOURS[i % COLOURS.length];
       result.cartons.forEach((c, i) => {
         const [r, g, b] = colourOf(i);
         c.mask.forEach((on, p) => {
@@ -201,18 +211,19 @@ export function CartonOverlay({
         const [r, gr, b] = VERDICT_RGB[g.verdict];
         const x0 = Math.min(g.x0, g.x1) * d, x1 = Math.max(g.x0, g.x1, g.x0 + 1) * d;
         const y0 = g.y0 * d, y1 = g.y1 * d;
+        poly(g.corners ?? [{ x: g.x0, y: g.y0 }, { x: Math.max(g.x1, g.x0 + 1), y: g.y0 }, { x: Math.max(g.x1, g.x0 + 1), y: g.y1 }, { x: g.x0, y: g.y1 }]);
         ctx.fillStyle = `rgb(${r} ${gr} ${b} / 0.55)`;
-        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        ctx.fill();
         ctx.strokeStyle = "#000";
         ctx.lineWidth = line;
-        ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+        ctx.stroke();
         const w = ctx.measureText(g.text).width;
         tag(g.text, (x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - fontPx / 2, `rgb(${r} ${gr} ${b})`, g.verdict === "fail" ? "#fff" : "#000");
       }
 
       result.cartons.forEach((c, i) => {
         if (orientation) return; // the rectangles above replace the plain boxes
-        const [r, g, b] = COLOURS[i % COLOURS.length];
+        const [r, g, b] = plain ? UNCHECKED : COLOURS[i % COLOURS.length];
         const [x1, y1] = c.box.map((v) => v * d);
         const rect = caseRect(c);
         const corners = rect
@@ -222,7 +233,7 @@ export function CartonOverlay({
         ctx.lineWidth = line;
         poly(inside(corners, line));
         ctx.stroke();
-        tag(`${i + 1}  ${Math.round(c.score * 100)}%`, x1, y1 - fontPx - line * 4, `rgb(${r} ${g} ${b})`, "#000");
+        tag(plain ? caseName({ names }, i) : `${caseName({ names }, i)}  ${Math.round(c.score * 100)}%`, x1, y1 - fontPx - line * 4, `rgb(${r} ${g} ${b})`, "#000");
       });
 
       // Damage tags: the verdict and score at the case's top left, over its original box (no box of
@@ -294,7 +305,7 @@ export function CartonOverlay({
     return () => {
       cancelled = true;
     };
-  }, [url, result, markers, measurement, orientation, ignored, damage, showHeat]);
+  }, [url, result, markers, measurement, orientation, ignored, damage, names, showHeat, plain]);
 
   const n = result.cartons.length;
   const size = measurement ? `, measured ${Math.round(measurement.lengthMm)} by ${Math.round(measurement.widthMm)} mm` : "";
@@ -306,7 +317,7 @@ export function CartonOverlay({
       ref={canvasRef}
       role="img"
       aria-label={`${label}: ${n === 0 ? "no cases found" : `${n} case${n === 1 ? "" : "s"} outlined`}${size}${placed}${damaged}${left}`}
-      className="h-auto w-full rounded-md bg-zinc-100 dark:bg-zinc-900"
+      className={className}
     />
   );
 }

@@ -9,6 +9,7 @@
  * All times are ISO 8601 in UTC.
  */
 import type { CheckFilter, LineCheck, LinePallet, LineSource } from "../records/types";
+import { FACES, faceOf, verification, type Verification } from "../records/verification";
 import { stageOf, stageOrder } from "../records/types";
 import { summarize } from "../results/summary";
 import type { CheckKind, Finding, FindingCode, Verdict } from "../results/types";
@@ -180,7 +181,7 @@ export async function listPallets(source: LineSource) {
       const s = summarize(checks.filter((c) => c.palletId === p.id));
       return {
         ...p,
-        status: p.finishedAt ? "finished" : "in progress",
+        status: p.archivedAt ? "archived" : p.finishedAt ? "finished" : "in progress",
         checks: s.total,
         pass: s.pass,
         fail: s.fail,
@@ -198,18 +199,27 @@ export async function listPallets(source: LineSource) {
 export async function palletReport(source: LineSource, ref: string) {
   const pallet = await findPallet(source, ref);
   if (!pallet) return null;
+  // In the order the photos are taken: by stage, the sides front, right, back, left, then by time.
+  const faceRank = (c: LineCheck) => {
+    const f = faceOf(c);
+    return f === null ? FACES.length : FACES.indexOf(f);
+  };
   const checks = (await source.listChecks({ palletId: pallet.id })).toSorted(
-    (a, b) => stageOrder(a.kind, pallet.flow) - stageOrder(b.kind, pallet.flow) || a.capturedAt.localeCompare(b.capturedAt),
+    (a, b) => stageOrder(a.kind, pallet.flow) - stageOrder(b.kind, pallet.flow) || faceRank(a) - faceRank(b) || a.capturedAt.localeCompare(b.capturedAt),
   );
   const row = (c: LineCheck) => ({
     id: c.id,
     kind: c.kind,
     stage: stageOf(c.kind, pallet.flow),
+    /** Which side of the pallet, for a side photo taken as a step of the guided sequence. */
+    face: faceOf(c),
     verdict: c.verdict,
     capturedAt: c.capturedAt,
     summary: c.summary,
     /** Which saved picture to show: the photo with what was found drawn on it, the photo, or none. */
     picture: c.hasOverlay ? ("found" as const) : c.hasPhoto ? ("photo" as const) : null,
+    /** The drawn picture's version, for links that must never show an older one from a cache. */
+    pictureVersion: c.hasOverlay ? (c.overlayVersion ?? null) : null,
     findings: c.findings.map(findingRow),
   });
   const layers = [...new Set(checks.map((c) => c.layer).filter((l): l is number => l !== null))].toSorted((a, b) => a - b);
@@ -219,6 +229,7 @@ export async function palletReport(source: LineSource, ref: string) {
     timesAreUtc: true,
     pallet: { ...pallet, status: pallet.finishedAt ? "finished" : "in progress" },
     summary: { total: s.total, pass: s.pass, fail: s.fail, review: s.review, byReason: s.byReason },
+    verification: verificationRow(verification(pallet, checks)),
     layers: layers.map((layer) => {
       const here = checks.filter((c) => c.layer === layer);
       const slotProblems = here
@@ -229,6 +240,19 @@ export async function palletReport(source: LineSource, ref: string) {
     }),
     /** Checks with no layer: cases checked on their own, and pallet-side photos. */
     otherChecks: checks.filter((c) => c.layer === null).map(row),
+  };
+}
+
+/** The guided sequence (Pallet Build Verification or Inbound Pallet Audit) in a compact form. */
+function verificationRow(v: Verification) {
+  return {
+    name: v.name,
+    stepsDone: v.done,
+    stepsTotal: v.total,
+    /** verified, review or rejected once every step is photographed; null before that. */
+    result: v.result,
+    missing: v.steps.filter((s) => !s.checkId).map((s) => s.label),
+    steps: v.steps.map((s) => ({ step: s.label, verdict: s.verdict, checkId: s.checkId })),
   };
 }
 

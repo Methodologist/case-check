@@ -20,8 +20,8 @@ const check = (id: string, at: string, over: Partial<LineCheck> = {}): LineCheck
 });
 
 const pallets: LinePallet[] = [
-  { id: "p1", label: "OUT-7", flow: "build", patternId: null, layersPlanned: null, startedAt: "2026-12-15T06:00:00.000Z", finishedAt: "2026-12-15T07:00:00.000Z" },
-  { id: "p2", label: "IN-3", flow: "breakdown", patternId: null, layersPlanned: null, startedAt: "2026-12-15T06:30:00.000Z", finishedAt: null },
+  { id: "p1", label: "OUT-7", flow: "build", patternId: null, layersPlanned: null, startedAt: "2026-12-15T06:00:00.000Z", finishedAt: "2026-12-15T07:00:00.000Z", archivedAt: null, size: null, sessionId: null },
+  { id: "p2", label: "IN-3", flow: "breakdown", patternId: null, layersPlanned: null, startedAt: "2026-12-15T06:30:00.000Z", finishedAt: null, archivedAt: null, size: null, sessionId: null },
 ];
 
 const checks: LineCheck[] = [

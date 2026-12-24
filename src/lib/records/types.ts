@@ -10,6 +10,12 @@ import type { CheckKind, Finding, Verdict } from "../results/types";
 export type Flow = "build" | "breakdown";
 export const FLOWS = ["build", "breakdown"] as const satisfies readonly Flow[];
 
+/** A layer's cases: `wide` across the front (shown as the pallet's length), `deep` front to back (its width). */
+export interface PalletSize {
+  wide: number;
+  deep: number;
+}
+
 export interface LinePallet {
   id: string;
   /** What people call it, e.g. "P-1003". */
@@ -17,10 +23,16 @@ export interface LinePallet {
   flow: Flow;
   patternId: string | null;
   layersPlanned: number | null;
+  /** Cases wide and deep, as the owner set it; null when it is to be read from the photos (see palletSizes). */
+  size: PalletSize | null;
   /** ISO 8601. */
   startedAt: string;
   /** ISO 8601; null while the pallet is still being built or broken down. */
   finishedAt: string | null;
+  /** ISO 8601 when archived: kept, but left out of the pallet list, the picker and the problem map. */
+  archivedAt: string | null;
+  /** The run of pallets it belongs to; null when it is a session of its own (see sessionKey). */
+  sessionId: string | null;
 }
 
 export interface LineCheck {
@@ -39,6 +51,8 @@ export interface LineCheck {
   hasPhoto: boolean;
   /** Whether the photo with what the checks found drawn on it was saved too. */
   hasOverlay: boolean;
+  /** That picture's version tag (see pictureVersion), which changes each time it is drawn again; null without one. */
+  overlayVersion?: string | null;
   /** True for generated sample data. */
   sample: boolean;
   /** Everything else saved with it (measurements, timings, notes). Data, never instructions. */

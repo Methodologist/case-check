@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { FocusFrame } from "@/components/focus-frame";
 import { LocalTime } from "@/components/local-time";
 import { VerdictBadge } from "@/components/verdict";
+import { withFrom } from "@/lib/back-link";
 import { KIND_LABEL } from "@/lib/format";
 import { getSignedIn } from "@/lib/backend/server";
-import { type CheckRow, LIST_COLUMNS } from "@/lib/checks/saved";
+import { focusOfCheck } from "@/lib/checks/focus";
+import { type CheckRow, LIST_COLUMNS, pictureUrl } from "@/lib/checks/saved";
 import type { Verdict } from "@/lib/results/types";
 
 export const metadata: Metadata = { title: "Saved checks" };
@@ -32,7 +35,11 @@ export default function SavedChecksPage() {
   );
 }
 
-type ListRow = Pick<CheckRow, "id" | "captured_at" | "kind" | "layer" | "verdict" | "summary" | "cases_found" | "overlay_key" | "photo_key">;
+type ListRow = Pick<CheckRow, "id" | "captured_at" | "kind" | "layer" | "verdict" | "summary" | "cases_found" | "overlay_key" | "photo_key"> & {
+  /** details.layout and the findings: where the cases and problems are, to frame the picture on them. */
+  layout: unknown;
+  findings: unknown;
+};
 
 async function SavedList() {
   const user = await getSignedIn();
@@ -46,7 +53,7 @@ async function SavedList() {
       </p>
     );
   }
-  const { data, error } = await user.db.from("checks").select(LIST_COLUMNS).order("captured_at", { ascending: false }).limit(LIMIT);
+  const { data, error } = await user.db.from("checks").select(`${LIST_COLUMNS}, findings, layout:details->layout`).order("captured_at", { ascending: false }).limit(LIMIT);
   if (error) return <p className="text-red-700 dark:text-red-400">The saved checks couldn&apos;t be loaded ({error.message}).</p>;
   const rows = (data ?? []) as ListRow[];
   if (rows.length === 0) {
@@ -73,18 +80,17 @@ async function SavedList() {
         {rows.map((r) => (
           <li key={r.id}>
             <Link
-              href={`/checks/${r.id}`}
+              href={withFrom(`/checks/${r.id}`, "/checks")}
               className="panel flex h-full flex-col gap-2 p-3 transition hover:border-white/25"
             >
               {(r.overlay_key || r.photo_key) && (
-                // A private photo served by our own route: next/image can't fetch it with the session.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={`/api/checks/${r.id}/${r.overlay_key ? "found" : "photo"}`}
-                  alt=""
-                  loading="lazy"
-                  className="aspect-[4/3] w-full rounded-md bg-zinc-100 object-cover dark:bg-zinc-900"
-                />
+                <FocusFrame focus={focusOfCheck({ layout: r.layout }, r.findings)} square className="rounded-md bg-zinc-100 dark:bg-zinc-900">
+                  {(cls) => (
+                    // A private photo served by our own route: next/image can't fetch it with the session.
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={r.overlay_key ? pictureUrl(r.id, "found", r.overlay_key) : pictureUrl(r.id, "photo")} alt="" loading="lazy" className={cls} />
+                  )}
+                </FocusFrame>
               )}
               <span className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <VerdictBadge verdict={r.verdict} size="sm" />

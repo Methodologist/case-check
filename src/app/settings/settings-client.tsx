@@ -3,6 +3,9 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { LocalTime } from "@/components/local-time";
 import type { AccessKey, AlertContact, NotifyOn } from "@/lib/checks/settings";
+import type { LineProfile } from "@/lib/plc/profile";
+import { Lines } from "./lines";
+import { TwoFactor } from "./two-factor";
 
 const field = "rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
 const button = "rounded-md border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700";
@@ -15,11 +18,33 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export function SettingsClient({ initialKeys, initialContacts }: { initialKeys: AccessKey[]; initialContacts: AlertContact[] }) {
+export function SettingsClient({
+  initialKeys,
+  initialContacts,
+  twoFactor,
+  initialLines,
+  lineNames,
+}: {
+  initialKeys: AccessKey[];
+  initialContacts: AlertContact[];
+  /** Whether this user has two-factor on; null if it couldn't be read. */
+  twoFactor: boolean | null;
+  /** Each line's PLC profile; null if they couldn't be read. */
+  initialLines: LineProfile[] | null;
+  /** The line names the pallets use, for suggestions. */
+  lineNames: string[];
+}) {
+  const [secured, setSecured] = useState(twoFactor);
   return (
     <>
+      <TwoFactor on={secured} onChange={setSecured} />
       <Contacts initial={initialContacts} />
-      <Keys initial={initialKeys} />
+      {initialLines ? (
+        <Lines initial={initialLines} names={lineNames} />
+      ) : (
+        <p className="panel p-5 text-sm text-zinc-500">Lines and PLC connections couldn&apos;t be loaded right now.</p>
+      )}
+      <Keys initial={initialKeys} needCode={secured !== false} />
     </>
   );
 }
@@ -146,9 +171,10 @@ function Contacts({ initial }: { initial: AlertContact[] }) {
   );
 }
 
-function Keys({ initial }: { initial: AccessKey[] }) {
+function Keys({ initial, needCode }: { initial: AccessKey[]; needCode: boolean }) {
   const [keys, setKeys] = useState<AccessKey[]>(initial);
   const [name, setName] = useState("");
+  const [code, setCode] = useState("");
   const [fresh, setFresh] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -168,9 +194,10 @@ function Keys({ initial }: { initial: AccessKey[] }) {
     setError(null);
     setCopied(false);
     try {
-      const { key } = await call<{ key: string }>("/api/keys", { method: "POST", body: JSON.stringify({ name }) });
+      const { key } = await call<{ key: string }>("/api/keys", { method: "POST", body: JSON.stringify({ name, ...(needCode ? { code } : {}) }) });
       setFresh(key);
       setName("");
+      setCode("");
       await load();
     } catch (e) {
       setError((e as Error).message);
@@ -263,6 +290,12 @@ function Keys({ initial }: { initial: AccessKey[] }) {
           Name the key after where it&apos;s used
           <input required maxLength={60} value={name} placeholder="Claude on my laptop" onChange={(e) => setName(e.target.value)} className={`${field} w-64`} />
         </label>
+        {needCode && (
+          <label className="flex flex-col gap-1">
+            Code from your app
+            <input inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={code} onChange={(e) => setCode(e.target.value)} className={`${field} w-32`} />
+          </label>
+        )}
         <button type="submit" disabled={busy || !name.trim()} className={primary}>
           Make a key
         </button>

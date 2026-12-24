@@ -133,6 +133,36 @@ picking order are known, the results build a **per-pallet map**: which case was 
 - [x] **Once-movement-stops mode**: takes one photo when the view has been still and lined up for 1 second,
       then waits for something to move (the robot placing the next layer) before the next. Movement is
       measured on a tiny grey copy of each frame; its limits are starting values, to tune on a real camera
+- [x] **Pallet Build Verification and Inbound Pallet Audit**: a guided photo sequence on the camera page.
+      Building: each layer from above as it is placed, then the four sides at the end of the line. Breaking
+      down: the four sides on arrival, then each layer from the top down. Each saved photo moves it to the
+      next step, and the pallet gets one result: verified, needs review or rejected
+- [x] **3D pallet view**: each pallet page draws its stack in 3D (three.js, loaded only there), green cases
+      where nothing was found. The pallets page groups
+      pallets by size (length x width x height in cases, so 2 x 2 x 2 and 2 x 2 x 3 are kept apart)
+      and gives each size its own model and numbers: each case is the average of all
+      its pallets (a problem on one of two shows 50%), whether a photo from above or of a side found it.
+      Open a session for the average of its pallets, and a pallet for itself alone. At every level cases stay
+      green and a problem is marked where it is: damage as a splat where it was seen, a gap as a glow along
+      the edge where two cases meet, both stronger the more pallets had them; a turned, shifted or bulging
+      case is coloured, nearer green the fewer pallets it happened on; a missing one is an outline. Tapping
+      a case pulls its layer out (the layers above lift away and fade) so its top can be seen
+      Photos saved before this keep no case positions, so their layers show as one block with problems
+      marked where they were seen. Each side is labelled with its camera angle and how its photo went
+- [x] **Re-check**: a session's or pallet's saved photos can be checked again with the current models and
+      rules, in the browser. Both results, alignment and damage, are replaced, and the earlier ones stay in
+      the record. A photo whose cases aren't found the same way as before keeps its old result
+- [x] **Two-factor sign-in**: each user can turn on authenticator-app codes for themselves in Settings,
+      with one-time backup codes and a trusted-device option. With it on, making an access key needs a code
+- [x] **Simulated PLC per line**: each line can have an Allen-Bradley EtherNet/IP profile (address, tag map,
+      result codes); its line screen runs the trigger and result handshake with a heartbeat watchdog for every
+      photo saved on the line (see below)
+- [x] **Case codes**: each case in a layer photo gets a code from its layer and grid position,
+      counted from the back left: 2-3 is layer 2, position 3. The same spot has the same position on
+      every layer, a case the model missed leaves its position out instead of shifting the rest, and
+      the code is saved with the photo, so the drawing, the reasons, the 3D view, the CSV and Claude
+      all call a case the same thing. Photos saved before codes keep their photo numbers (2-4 for case 4
+      of layer 2's photo)
 
 Still to add, most important first:
 
@@ -153,11 +183,38 @@ browser can call the same routes without one. All are read-only and return only 
 | `GET /api/v1/checks/<id>/photo`, `.../found` | The photo, or the photo with what was found drawn on it (JPEG) |
 | `GET /api/v1/pallets` | Pallets with their pass, review and fail counts |
 | `GET /api/v1/pallets/<id or label>` | The pallet's checks in line order, layer by layer |
-| `GET /api/v1/signal` | The newest check as `PASS`, `HOLD`, `REJECT`, or `IDLE` when nothing is newer than `maxAge` seconds (default 120). `pallet` and `kind` narrow it |
+| `GET /api/v1/signal` | The newest check as `PASS`, `HOLD`, `REJECT`, or `IDLE` when nothing is newer than `maxAge` seconds (default 120). `pallet`, `line` and `kind` narrow it |
+| `GET /api/v1/lines` | Each line's PLC profile: protocol, address, tag map and result codes, for a bridge to a real controller. `line` picks one |
 | `GET /api/v1/reports?hours=12` | The shift report as JSON; `POST` with `{"hours": 8, "timeZone": "..."}` emails it |
 | `POST /api/mcp` | The assistant tools (MCP), for Claude Code or Claude Desktop; setup is on the settings page |
 
 The signal is a prototype of what a line controller would read; it doesn't drive any equipment.
+
+### Simulated PLC per line
+
+A line is the name its pallets share ("Line A" for Line A-1222-0915). In Settings, under Lines and PLC
+connections, a line can get a PLC profile: an Allen-Bradley controller over EtherNet/IP, its address and
+slot, the tag for each role and the number written for each verdict. Tag names are checked against the
+Logix rules (letters, digits and single underscores, 40 characters a part, a dot for a member of a
+user-defined type). The line screen (`/line?line=Line%20A`) then runs a simulated PLC beside the stack
+light, and each photo saved on that line goes through the handshake a vision system and a PLC agree on:
+
+| Step | Who | Tags |
+| --- | --- | --- |
+| 1 | PLC | `Trigger` = 1: something is in position |
+| 2 | Camera | `Busy` = 1: checking |
+| 3 | Camera | `Result` = the verdict's code (1 pass, 2 hold, 3 reject by default), `Done` = 1, `Busy` = 0 |
+| 4 | PLC | reads `Result` and acts on it, then `Ack` = 1 |
+| 5 | Both | the camera sees `Ack` and clears `Done`; the PLC clears `Trigger` and `Ack` |
+
+What the PLC does depends on what was checked: a failed case fires the reject gate, but a failed layer
+or finished pallet is held, because a placed case can't simply be taken back. The camera also counts a
+heartbeat tag up every second; if it stops for 5 seconds the PLC faults and holds the line, which the
+"Simulate a lost camera connection" button shows. In a real cell the PLC's trigger starts the photo; here
+the saved photo starts the sequence so it can be watched. The camera page shows which line's PLC the
+photos go to and the code the newest one writes. The rules are in `src/lib/plc/` and tested without a
+browser. Nothing talks to real equipment: a bridge program reading `/api/v1/lines` and `/api/v1/signal`
+and writing the tags with a library such as `pycomm3` or `libplctag` is the step after this.
 
 ### Alerts
 
@@ -234,7 +291,8 @@ A failed or missing damage check leaves the photo at review rather than letting 
 verdict and score ("✕ Fail: damage 0.64"), in amber (look at it) or red (rejected), as inspection screens do; saved checks keep
 both results. If the model file isn't on the server, the carton checks still run and the page says so.
 
-1. **Crop each case** from its outline, with a little margin, resized to 224 px. Cases smaller than about
+1. **Crop each case** from its outline, with a 3% margin, resized to 224 px. (Training used 8%, but on
+   stacked cases that takes in the floor and the gaps beside the case, which the model took for damage.) Cases smaller than about
    64 px across are skipped and reported as "too small to check damage" rather than guessed.
 2. **Classify the crop** as damaged or intact with a small CNN (MobileNetV3 or ResNet-18, chosen by test
    score and phone speed), fine-tuned on the local GPU. A training run takes roughly 15 to 30 minutes on a
@@ -260,6 +318,7 @@ both results. If the model file isn't on the server, the carton checks still run
 | [damaged_box](https://universe.roboflow.com/bekarys0504-gmail-com/damaged_box), version 4 | damaged and non-damaged cases | CC BY 4.0 |
 | [Damage_Box_Detection](https://universe.roboflow.com/boxproject/damage_box_detection), version 1 | damage and intact cases | CC BY 4.0 |
 | SCD (above) | intact crops from real stacked-carton scenes, which look like our photos | CC BY-NC-SA 4.0 |
+| [Apizee_DamagedPackages](https://universe.roboflow.com/apizedamagedboxes/apizee_damagedpackages), version 10 | holes only: cut out and pasted onto intact cases (see **Holes** below) | CC BY 4.0 |
 | Our own phone photos | **the test set**, plus training data over time | ours |
 
 Each licence is read from Roboflow's API when a set is downloaded, and anything other than CC BY 4.0 is
@@ -285,6 +344,19 @@ check blocks any `.env` file from being committed.
   web; a model can score well on them and still miss damage on a stacked case.
 - No images go in this repository: a script downloads each set into `data/`, and the sources are credited
   here. The download key is read from the git-ignored `training/.env`.
+
+**Holes.** The first model missed punctures: none of the sets above labels them, and a small hole barely
+changes a case's look. Apizee_DamagedPackages outlines about 2,700 holes, mostly in greyscale close-ups of
+badly torn boxes, so its photos aren't used whole. `training/finetune_holes.py` cuts each hole out, shrinks
+it to 3.5 to 12% of a case's side, matches it to the cardboard's colour and blends it into intact cases
+(our own photos and public intact crops). The same blending pastes plain cardboard, print, seams and tape
+onto other intact cases labelled intact, so neither the blending nor a dark mark alone reads as damage. It
+starts from the first model, with all of its training data mixed back in, and takes about 25 minutes.
+On seven photos of a real punctured case from above (never trained on), the first model sent 3 to review
+and passed 4; v4 rejects 6 and sends 1 to review, with its heatmap on the hole each time, and passes the
+other 21 cases in those photos but one (a review). The cost: more intact cases with dark print, logos or
+black tape go to review (public test set: 91 of 511 intact, against 35), with damage of other kinds
+caught as often (23 of 406 missed by both). All seven photos show one hole, so it needs more real ones.
 
 **Limits.** One photo sees one side, so damage on a hidden face is missed. Dents that don't change the
 outline or the shading, and wet or stained cardboard, are the hardest cases. The damage check stays marked

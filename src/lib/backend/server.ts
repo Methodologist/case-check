@@ -9,6 +9,7 @@
 import { cookies } from "next/headers";
 import { createServerAuth } from "@aws-amplifygen3/auth-js/server";
 import { type BackendClient, createClient } from "@aws-amplifygen3/backend-client-js";
+import { cookieChanges, isAuthCookie, isSessionCookie } from "./auth-cookies";
 
 export interface BackendEnv {
   url: string;
@@ -48,71 +49,57 @@ export async function getSignedIn(): Promise<SignedIn | null> {
   };
 }
 
-export interface SessionCookie {
-  name: string;
-  value: string;
-  options: { httpOnly: true; secure: boolean; sameSite: "lax"; path: "/"; maxAge?: number };
-}
+type AuthAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; error: string };
 
 /**
- * Signs in with email and password and returns the backend's session cookie for the caller to set
- * on its own response, so later requests to this site carry the session.
+ * One POST to the sign-in service as this browser: sends its sign-in cookies along and passes on
+ * the ones that come back. Only for server actions and route handlers, which may set cookies.
  */
-export async function signInOnServer(email: string, password: string): Promise<{ cookie: SessionCookie } | { error: string }> {
+export async function authPost(path: string, body: unknown): Promise<AuthAnswer> {
   const env = backendEnv();
-  if (!env) return { error: "NO_BACKEND" };
+  if (!env) return { ok: false, error: "NO_BACKEND" };
+  const jar = await cookies();
+  const have = jar.getAll().filter((c) => isAuthCookie(c.name));
   let answer: Response;
   try {
-    answer = await fetch(`${env.url}/auth/sign-in/email`, {
+    answer = await fetch(`${env.url}/auth${path}`, {
       method: "POST",
-      headers: { apikey: env.key, "content-type": "application/json", origin: new URL(env.url).origin },
-      body: JSON.stringify({ email, password }),
+      headers: {
+        apikey: env.key,
+        "content-type": "application/json",
+        origin: new URL(env.url).origin,
+        ...(have.length ? { cookie: have.map((c) => `${c.name}=${encodeURIComponent(c.value)}`).join("; ") } : {}),
+      },
+      body: JSON.stringify(body),
       cache: "no-store",
     });
   } catch {
-    return { error: "UNREACHABLE" };
+    return { ok: false, error: "UNREACHABLE" };
   }
-  if (!answer.ok) {
-    const body = (await answer.json().catch(() => ({}))) as { code?: unknown };
-    return { error: String(body.code ?? answer.status) };
-  }
-  for (const line of answer.headers.getSetCookie()) {
-    const [pair, ...attributes] = line.split(";");
-    const name = pair.slice(0, pair.indexOf("=")).trim();
-    const value = pair.slice(pair.indexOf("=") + 1);
-    // A deployed backend first clears stale variants (empty value): take the one with a value.
-    if (!name.endsWith("amplifygen3.session_token") || !value) continue;
-    const maxAge = attributes.find((a) => a.trim().toLowerCase().startsWith("max-age="))?.split("=")[1];
-    return {
-      cookie: {
-        name,
-        // The value arrives percent-encoded and Next.js encodes it again, so decode it first.
-        value: decodeURIComponent(value),
-        options: { httpOnly: true, secure: name.startsWith("__"), sameSite: "lax", path: "/", maxAge: Number(maxAge) || undefined },
-      },
-    };
-  }
-  return { error: "NO_SESSION_COOKIE" };
+  const out = (await answer.json().catch(() => ({}))) as Record<string, unknown> | null;
+  if (!answer.ok) return { ok: false, error: String(out?.code ?? answer.status) };
+  for (const c of cookieChanges(answer.headers.getSetCookie(), have.map((h) => h.name))) jar.set(c.name, c.value, c.options);
+  return { ok: true, body: out ?? {} };
 }
 
-/** Ends the session on the backend and returns the names of the cookies to clear. */
-export async function signOutOnServer(): Promise<string[]> {
-  const env = backendEnv();
+/**
+ * Signs in with email and password. "code" means the password was right but this user has
+ * two-factor on and this browser isn't trusted: there is no session until verifySecondStep.
+ */
+export async function signInOnServer(email: string, password: string): Promise<{ next: "done" | "code" } | { error: string }> {
+  const answer = await authPost("/sign-in/email", { email, password });
+  if (!answer.ok) return { error: answer.error };
+  return { next: answer.body.twoFactorRedirect === true ? "code" : "done" };
+}
+
+/** Ends the session on the backend, and in this browser even if the backend can't be reached. A trusted browser stays trusted. */
+export async function signOutOnServer(): Promise<void> {
+  await authPost("/sign-out", {});
   const jar = await cookies();
-  const names = jar
-    .getAll()
-    .map((c) => c.name)
-    .filter((n) => n.endsWith("amplifygen3.session_token"));
-  if (env && names.length) {
-    const header = names.map((n) => `${n}=${encodeURIComponent(jar.get(n)!.value)}`).join("; ");
-    await fetch(`${env.url}/auth/sign-out`, {
-      method: "POST",
-      headers: { apikey: env.key, cookie: header, origin: new URL(env.url).origin, "content-type": "application/json" },
-      body: "{}",
-      cache: "no-store",
-    }).catch(() => undefined);
+  for (const { name } of jar.getAll()) {
+    // A __Host- cookie is only replaced by one with the same Secure and Path, so clear it that way.
+    if (isSessionCookie(name)) jar.set(name, "", { maxAge: 0, path: "/", secure: name.startsWith("__"), httpOnly: true, sameSite: "lax" });
   }
-  return names;
 }
 
 /** A client with no user: for the password-reset calls, which work signed out. */

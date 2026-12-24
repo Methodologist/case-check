@@ -25,6 +25,7 @@ import type { Box } from "./carton-seg";
 import { angleFromHistogram, MIN_EDGE_STRENGTH, type EdgeAngle } from "./edge-angle";
 import { type FaceSplit, MIN_ALIGN_SCORE } from "./faces";
 import { centroid, minAreaRect, MIN_FILL, outlineFill, rectAtAngle, type RotatedRect } from "./measure";
+import { outlineDeg } from "./outline-fit";
 
 /** A 3 x 3 projective transform, row-major, with the last entry scaled to 1. */
 export type Homography = readonly number[];
@@ -187,6 +188,7 @@ interface SeenCase {
   outline: { points: readonly Point[]; areaPx: number };
   /** The case's own edge direction in the photo (see edge-angle.ts), if measured. */
   edge?: EdgeAngle | null;
+  faces?: FaceSplit | null;
 }
 
 /** The edge angle when the edges agree well enough to trust it, else null. */
@@ -195,11 +197,45 @@ export function trustedEdgeDeg(c: { edge?: EdgeAngle | null }): number | null {
 }
 
 /**
+ * Lines further than this from a clean outline's sides aren't the case's edges. Set on photos of
+ * straight taped cases, where creases and a lifted, shiny corner read up to 15° off: at 2° none
+ * of them was flagged, and turned cases were still found.
+ */
+const MAX_LINE_VS_OUTLINE_DEG = 2;
+
+/**
+ * A side face narrower than this share of the front doesn't count as a second face here: it is too
+ * thin to change the outline's direction, and it can be the dark gap beside the case, not a face.
+ */
+const MIN_SIDE_SHARE = 0.1;
+
+function showsTwoFaces(f: FaceSplit | null | undefined): boolean {
+  if (!f || f.crease === null) return false;
+  const side = f.side === "left" ? f.crease - f.left : f.right - f.crease;
+  return side >= MIN_SIDE_SHARE * (f.front[1] - f.front[0]);
+}
+
+/** Whether the outline is a clean rectangle of one face, so its sides show the case's direction. */
+const outlineShowsAngle = (c: Pick<SeenCase, "outline" | "faces">) => !showsTwoFaces(c.faces) && outlineFill(c.outline) >= MIN_FILL;
+
+/**
+ * The line angle checked against the outline's sides. Lines are the finer measure, but the
+ * strongest ones on a taped case can be creases in the tape. When the two disagree and the outline
+ * is clean, the outline is right. A ragged outline settles nothing, so the lines are kept.
+ */
+function checkedDeg(lineDeg: number | null, points: readonly Point[], c: Pick<SeenCase, "outline" | "faces">): number | null {
+  if (!outlineShowsAngle(c)) return lineDeg;
+  const sides = outlineDeg(points);
+  if (sides === null) return lineDeg;
+  return lineDeg === null || Math.abs(foldQuarterTurn(lineDeg - sides)) > MAX_LINE_VS_OUTLINE_DEG ? sides : lineDeg;
+}
+
+/**
  * The case's rectangle in the photo: at its edge angle when that is trusted (the mask outline only
  * gives the extent), otherwise the outline's own smallest rectangle.
  */
 export function caseRect(c: SeenCase): RotatedRect | null {
-  const deg = trustedEdgeDeg(c);
+  const deg = checkedDeg(trustedEdgeDeg(c), c.outline.points, c);
   return deg === null ? minAreaRect(c.outline.points) : rectAtAngle(c.outline.points, deg);
 }
 
@@ -255,7 +291,8 @@ export function analyzeLayer(
   const placed = cases.map((c): PlacedCase | null => {
     if (c.outline.points.length < 3) return null;
     const mm = c.outline.points.map((p) => project(toMm, p));
-    const deg = c.edge && trustedEdgeDeg(c) !== null ? edgeDegOnPallet(c.edge, centroid(c.outline.points), toMm) : null;
+    const lineDeg = c.edge && trustedEdgeDeg(c) !== null ? edgeDegOnPallet(c.edge, centroid(c.outline.points), toMm) : null;
+    const deg = checkedDeg(lineDeg, mm, c);
     const rect = deg === null ? minAreaRect(mm) : rectAtAngle(mm, deg);
     if (!rect) return null;
     const axis = longAxisDeg(rect);
@@ -352,6 +389,17 @@ export interface RelativeCase {
   score?: number;
 }
 
+/**
+ * The angle of the case's front face in the photo, used both to compare it with its neighbours and
+ * to draw it. Null when the outline isn't a clean rectangle and no front face was found.
+ */
+export function frontDeg(c: RelativeCase): number | null {
+  // With its faces found, a case's front face is compared even if it shows a side face too.
+  const front = c.faces ? trustedEdgeDeg({ edge: c.frontEdge }) : null;
+  if (front === null && outlineFill(c.outline) < MIN_FILL) return null;
+  return checkedDeg(front ?? trustedEdgeDeg(c), c.outline.points, c) ?? minAreaRect(c.outline.points)?.angleDeg ?? null;
+}
+
 /** Fewer cases than this and there is no "usual" angle to compare against. */
 export const MIN_RELATIVE_CASES = 3;
 
@@ -364,14 +412,8 @@ export const MIN_RELATIVE_CASES = 3;
 export function relativeAngles(cases: readonly RelativeCase[]): RelativeAngles | null {
   const angles = cases.map((c) => {
     if ((c.score ?? 1) < MIN_ALIGN_SCORE) return null;
-    // With its faces found, a case's front face is compared even if it shows a side face too.
-    const front = c.faces ? trustedEdgeDeg({ edge: c.frontEdge }) : null;
-    if (front !== null) return foldQuarterTurn(front);
-    if (outlineFill(c.outline) < MIN_FILL) return null;
-    const deg = trustedEdgeDeg(c);
-    if (deg !== null) return foldQuarterTurn(deg);
-    const r = minAreaRect(c.outline.points);
-    return r ? foldQuarterTurn(r.angleDeg) : null;
+    const deg = frontDeg(c);
+    return deg === null ? null : foldQuarterTurn(deg);
   });
   const valid = angles.filter((a): a is number => a !== null);
   if (valid.length < MIN_RELATIVE_CASES) return null;

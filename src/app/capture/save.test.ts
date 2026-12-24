@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { savedCheckInput } from "@/lib/checks/saved";
 import type { Carton, CartonResult } from "@/lib/vision/carton-model";
-import type { DamageCheck, Orientation, PhotoCheck } from "./capture-client";
+import type { DamageCheck, Orientation, PhotoCheck } from "./photo-check";
 import { toSavedInput } from "./save";
 
 const carton = (score: number | null): Carton => ({
@@ -99,5 +99,46 @@ describe("toSavedInput", () => {
     expect(saved.verdict).toBe("review");
     expect(saved.summary).toBe("2 cases found; neither the alignment nor the damage check ran.");
     expect(savedCheckInput.safeParse(saved).success).toBe(true);
+  });
+});
+
+describe("layoutOf (saved with each check for the 3D view)", () => {
+  it("saves every case's place in the photo and its verdict, in photo order", () => {
+    const saved = toSavedInput(shot, check({}), photo);
+    expect(saved.details.layout).toEqual({
+      aspect: 1.25,
+      cases: [
+        { x: 0.1, y: 0.125, w: 0.3, h: 0.25, v: "pass" },
+        { x: 0.1, y: 0.125, w: 0.3, h: 0.25, v: "fail" },
+      ],
+    });
+  });
+
+  it("takes the worse of the alignment mark and the damage verdict, and keeps the slot", () => {
+    const layered: Orientation = {
+      ...orientation,
+      basis: "layer",
+      marks: [{ index: 0, corners: [], axis: [{ x: 0, y: 0 }, { x: 1, y: 0 }], center: { x: 0, y: 0 }, verdict: "review", text: "Slot 7: turned 5.0°" }],
+    };
+    const saved = toSavedInput({ ...shot, kind: "layer", layer: 2 }, check({ orientation: layered }), photo);
+    const cases = (saved.details.layout as { cases: { v: string; slot?: number }[] }).cases;
+    expect(cases[0]).toMatchObject({ v: "review", slot: 7 });
+    expect(cases[1].v).toBe("fail");
+  });
+
+  it("saves each case's code with it", () => {
+    const saved = toSavedInput({ ...shot, kind: "layer", layer: 2 }, check({ names: ["2-1", "2-3"] }), photo);
+    const cases = (saved.details.layout as { cases: { name?: string }[] }).cases;
+    expect(cases.map((c) => c.name)).toEqual(["2-1", "2-3"]);
+  });
+
+  it("saves the side only for a side photo taken as a step", () => {
+    expect(toSavedInput({ ...shot, side: "back" }, check({}), photo).details.side).toBe("back");
+    expect(toSavedInput(shot, check({}), photo).details.side).toBeUndefined();
+    expect(toSavedInput({ ...shot, kind: "layer", layer: 1, side: "back" }, check({}), photo).details.side).toBeUndefined();
+  });
+
+  it("saves no layout when no case was found", () => {
+    expect(toSavedInput(shot, check({ result: result([]), damage: null }), photo).details.layout).toBeNull();
   });
 });

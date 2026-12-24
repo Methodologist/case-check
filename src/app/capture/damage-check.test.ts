@@ -44,6 +44,11 @@ describe("checkDamage", () => {
     expect(damage?.findings).toHaveLength(1);
   });
 
+  it("names a flagged case by its code", () => {
+    const { damage } = checkDamage(result([carton(INSIDE, 0.1), carton(INSIDE, 0.9)]), null, [], (i) => `3-${i + 2}`);
+    expect(damage?.findings[0].detail).toMatch(/^Case 3-3\b/);
+  });
+
   it("keeps a passing photo at review when a case was cut off", () => {
     const { damage } = checkDamage(result([carton(INSIDE, 0.1), carton(CUT_OFF, 0.95)]), null, []);
     expect(damage?.verdict).toBe("review");

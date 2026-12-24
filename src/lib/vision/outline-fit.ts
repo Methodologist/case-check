@@ -2,11 +2,11 @@
  * Drawing a case's outline tight to its shading. A case's rectangle (caseRect in layer.ts) is one
  * angle stretched to the furthest edge point on every side, so perspective (a case photographed a
  * little from one side is a slight trapezoid) and any bump in the mask leave it loose along most
- * of a side. Here each side gets its own straight line through the shading's edge instead. These
- * shapes are for drawing only: every check still uses the rectangle.
+ * of a side. Here each side gets its own straight line through the shading's edge instead. The
+ * shape is for drawing; the checks use only its direction (outlineDeg), to catch a wrong line angle.
  */
 import type { Point } from "../scale";
-import type { RotatedRect } from "./measure";
+import { minAreaRect, type RotatedRect } from "./measure";
 
 /** Share of each side's length left out at both ends, where mask corners round off. */
 const END_SKIP = 0.12;
@@ -117,6 +117,25 @@ export function fitOutline(points: readonly Point[], rect: RotatedRect): Point[]
   const limit = Math.min(maxU - minU, maxV - minV) * MAX_CORNER_MOVE;
   const ok = corners.every((c, i) => c && Math.hypot(c.x - square[i].x, c.y - square[i].y) <= limit);
   return ok ? (corners as Point[]) : rect.corners;
+}
+
+/**
+ * The direction of the outline's four sides in degrees (mod 90°), longer sides counting for more.
+ * Only worth trusting when the outline is a clean rectangle (see MIN_FILL).
+ */
+export function outlineDeg(points: readonly Point[]): number | null {
+  const rect = minAreaRect(points);
+  if (!rect) return null;
+  const q = fitOutline(points, rect);
+  // Averaged at four times the angle, so sides a quarter turn apart count as the same direction.
+  let c = 0, s = 0;
+  q.forEach((p, i) => {
+    const n = q[(i + 1) % q.length];
+    const len = Math.hypot(n.x - p.x, n.y - p.y), a = 4 * Math.atan2(n.y - p.y, n.x - p.x);
+    c += len * Math.cos(a);
+    s += len * Math.sin(a);
+  });
+  return (Math.atan2(s, c) * 45) / Math.PI;
 }
 
 /**

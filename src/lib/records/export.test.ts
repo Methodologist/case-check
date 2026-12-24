@@ -43,7 +43,7 @@ describe("csvCell", () => {
 describe("checksCsv", () => {
   it("writes a header and one row per check, with the pallet's label and stage", () => {
     const pallets = new Map<string, LinePallet>([
-      ["p1", { id: "p1", label: "IN-3", flow: "breakdown", patternId: null, layersPlanned: null, startedAt: "2026-12-15T09:00:00.000Z", finishedAt: null }],
+      ["p1", { id: "p1", label: "IN-3", flow: "breakdown", patternId: null, layersPlanned: null, startedAt: "2026-12-15T09:00:00.000Z", finishedAt: null, archivedAt: null, size: null, sessionId: null }],
     ]);
     const csv = checksCsv(
       [check({ palletId: "p1", verdict: "fail", findings: [{ code: "damage", verdict: "fail", detail: "Corner crushed, 12 mm" }] })],

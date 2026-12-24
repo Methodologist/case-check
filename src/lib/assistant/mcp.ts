@@ -120,7 +120,7 @@ export function createMcpServer(store: LineSource) {
     {
       title: "Pallet map",
       description:
-        "The per-pallet map: the pallet's checks in the order they happen, each layer with its checks and the problems found in its slots, and the checks not tied to a layer (single cases, pallet sides).",
+        "The per-pallet map: the pallet's checks in the order they happen, each layer with its checks and the problems found in its slots, the checks not tied to a layer (single cases, pallet sides), and its verification: the guided photo sequence (Pallet Build Verification when building: each layer from above, then the four sides; Inbound Pallet Audit when breaking down) with its steps done, steps missing and, once complete, its result (verified, review or rejected).",
       inputSchema: { pallet: z.string().max(100).describe("A pallet's label (e.g. P-1001) or id; use list_pallets to find them") },
       annotations: readOnly,
     },

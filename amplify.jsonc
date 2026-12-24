@@ -14,7 +14,10 @@
       // Shown in the sign-in emails.
       "appName": "Case check",
       // One user, created from the CLI: nobody can sign up from the site.
-      "emailAndPassword": { "enabled": true, "disableSignUp": true, "minPasswordLength": 12 }
+      "emailAndPassword": { "enabled": true, "disableSignUp": true, "minPasswordLength": 12 },
+      // Authenticator-app codes and one-time backup codes. Off for each user until they turn it on
+      // in Settings. No emailed codes: a mailbox is already the way back in for a lost password.
+      "plugins": { "twoFactor": { "enabled": true } }
     }
   }
 }

@@ -11,7 +11,7 @@ import { notifyCheck } from "@/lib/alerts/notify";
 import { deletePhotos, photosConfigured, putPhoto } from "@/lib/backend/photos";
 import { getSignedIn } from "@/lib/backend/server";
 import { siteUrl } from "@/lib/backend/site";
-import { MAX_PHOTO_BYTES, photoKeys, savedCheckInput } from "@/lib/checks/saved";
+import { isJpeg, MAX_PHOTO_BYTES, photoKeys, savedCheckInput } from "@/lib/checks/saved";
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
@@ -19,8 +19,7 @@ async function jpeg(value: FormDataEntryValue | null): Promise<Uint8Array | null
   if (value === null) return null;
   if (typeof value === "string" || value.size === 0 || value.size > MAX_PHOTO_BYTES) return "bad";
   const bytes = new Uint8Array(await value.arrayBuffer());
-  // JPEG files start FF D8 FF; refuse anything else whatever its declared type.
-  return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? bytes : "bad";
+  return isJpeg(bytes) ? bytes : "bad";
 }
 
 export async function POST(request: Request) {

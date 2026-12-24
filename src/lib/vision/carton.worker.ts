@@ -124,7 +124,7 @@ async function detect(bitmap: ImageBitmap, minScore: number, modelUrl: string, w
   input.dispose();
   det.dispose();
   protos.dispose();
-  return { model: "", width, height, letterbox: lb, maskSize, cartons, ms: performance.now() - t0, damage: { status: "skipped" } };
+  return { model: "", width, height, letterbox: lb, maskSize, cartons, gray: gray ? new Uint8ClampedArray(gray) : undefined, ms: performance.now() - t0, damage: { status: "skipped" } };
 }
 
 /** At most this many crops go through the damage model at once, each twice (memory on phones). */
@@ -249,11 +249,13 @@ async function handle(req: WorkerRequest) {
         if (result.damage.status === "ran") result.ms += result.damage.ms;
       }
       req.bitmap.close();
+      if (!req.damageUrl) delete result.gray; // a live frame: only photos have their gaps measured
       const buffers = result.cartons.flatMap((c) => [
         c.mask.buffer,
         ...[c.edge, c.frontEdge].flatMap((e) => (e ? [e.hist.buffer] : [])),
         ...(c.damage ? [c.damage.cam.buffer] : []),
       ]) as ArrayBuffer[];
+      if (result.gray) buffers.push(result.gray.buffer as ArrayBuffer);
       ctx.postMessage({ id: req.id, ok: true, result }, buffers);
     }
   } catch (e) {

@@ -4,19 +4,23 @@ import { Suspense } from "react";
 import { LocalTime } from "@/components/local-time";
 import { listPallets } from "@/lib/assistant/tools";
 import { getSignedIn } from "@/lib/backend/server";
-import { FLOW_LABEL } from "@/lib/checks/pallets";
+import { FLOW_LABEL, savedKey, sessionsOf, type PalletSession, type SavedPallet } from "@/lib/checks/pallets";
 import { dbSource } from "@/lib/records/db-source";
+import { palletsBySize, palletSizes, palletTypes } from "@/lib/records/pallet-types";
+import type { Flow } from "@/lib/records/types";
+import { Counts, plural, SizeCard } from "./size-card";
+import { SizeEditor } from "./size-editor";
 
 export const metadata: Metadata = { title: "Pallets" };
 
-export default function PalletsPage() {
+export default function PalletsPage({ searchParams }: PageProps<"/pallets">) {
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8">
+    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-8">
       <header className="flex flex-col gap-2">
         <p className="eyebrow">Records</p>
         <h1 className="text-3xl font-semibold tracking-tight">Pallets</h1>
         <p className="text-zinc-600 dark:text-zinc-400">
-          Pallets being built, and incoming pallets being broken down, with every check saved to them. Start one on the{" "}
+          Pallets being built, and incoming pallets being broken down, by size. Start one on the{" "}
           <Link href="/capture" className="underline">
             camera page
           </Link>
@@ -24,13 +28,17 @@ export default function PalletsPage() {
         </p>
       </header>
       <Suspense fallback={<p className="text-zinc-500">Loading pallets…</p>}>
-        <PalletList />
+        <Pallets searchParams={searchParams} />
       </Suspense>
     </main>
   );
 }
 
-async function PalletList() {
+type Row = Awaited<ReturnType<typeof listPallets>>["pallets"][number];
+type Sizes = ReturnType<typeof palletSizes>;
+
+async function Pallets({ searchParams }: { searchParams: PageProps<"/pallets">["searchParams"] }) {
+  const sp = await searchParams;
   const user = await getSignedIn();
   if (!user) {
     return (
@@ -42,47 +50,178 @@ async function PalletList() {
       </p>
     );
   }
-  let pallets;
+  let all: Row[], layers, sides;
   try {
-    pallets = (await listPallets(dbSource(user.db))).pallets;
+    const source = dbSource(user.db);
+    [{ pallets: all }, layers, sides] = await Promise.all([listPallets(source), source.listChecks({ kind: "layer" }), source.listChecks({ kind: "pallet" })]);
   } catch (e) {
     return <p className="text-red-700 dark:text-red-400">The pallets couldn&apos;t be loaded ({e instanceof Error ? e.message : String(e)}).</p>;
   }
-  if (!pallets.length) return <p className="text-zinc-600 dark:text-zinc-400">No pallets yet.</p>;
+  const archived = all.filter((p) => p.archivedAt);
+  if (sp.archived === "1") return <ArchivedList pallets={archived} />;
+
+  const flow = sp.flow === "build" || sp.flow === "breakdown" ? sp.flow : undefined;
+  // ?name= shows one saved pallet alone, model and all (the camera page's "Past sessions").
+  const only = typeof sp.name === "string" ? sp.name : null;
+  const pallets = all.filter((p) => (!only || savedKey(p) === only) && (!flow || p.flow === flow));
+  const checks = [...layers, ...sides];
+  const sizes = palletSizes(pallets, checks);
+  const { types, loose } = palletTypes(pallets, checks, sizes);
+  const lists = palletsBySize(pallets, sizes);
+  const waiting = [...lists].filter(([key]) => !types.some((t) => t.key === key)).flatMap(([, saved]) => saved);
   return (
-    <div className="panel overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="text-left text-zinc-500">
-          <tr>
-            <th className="p-3 font-medium">Pallet</th>
-            <th className="p-3 font-medium">Flow</th>
-            <th className="p-3 font-medium">Started</th>
-            <th className="p-3 font-medium">Status</th>
-            <th className="p-3 text-right font-medium">Checks</th>
-            <th className="p-3 text-right font-medium">Failed</th>
-            <th className="p-3 text-right font-medium">Review</th>
-          </tr>
-        </thead>
-        <tbody>
-          {pallets.map((p) => (
-            <tr key={p.id} className="border-t border-hairline">
-              <td className="p-3">
-                <Link href={`/pallets/${p.id}`} className="font-medium underline">
-                  {p.label}
-                </Link>
-              </td>
-              <td className="p-3">{FLOW_LABEL[p.flow]}</td>
-              <td className="p-3">
-                <LocalTime iso={p.startedAt} withDate />
-              </td>
-              <td className="p-3">{p.status === "finished" ? "Finished" : "In progress"}</td>
-              <td className="p-3 text-right tabular-nums">{p.checks}</td>
-              <td className={`p-3 text-right tabular-nums ${p.fail ? "font-semibold text-critical" : ""}`}>{p.fail}</td>
-              <td className="p-3 text-right tabular-nums">{p.review}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <section aria-labelledby="types" className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="types" className="scroll-mt-36 text-xl font-semibold tracking-tight">
+          Where problems happen, by pallet type
+        </h2>
+        {only ? (
+          <Link href="/pallets" className="text-sm underline">
+            Back to all current pallets
+          </Link>
+        ) : (
+          <nav aria-label="Which pallets" className="flex flex-wrap gap-3 text-sm">
+            {FLOW_FILTER.map((f) => (
+              <Link
+                key={f.label}
+                href={f.value ? `/pallets?flow=${f.value}` : "/pallets"}
+                aria-current={flow === f.value ? "page" : undefined}
+                className={flow === f.value ? "font-medium underline" : "text-zinc-400 hover:underline"}
+              >
+                {f.label}
+              </Link>
+            ))}
+            {archived.length > 0 && (
+              <Link href="/pallets?archived=1" className="text-zinc-400 hover:underline">
+                Archived ({archived.length})
+              </Link>
+            )}
+          </nav>
+        )}
+      </div>
+      <p className="text-zinc-600 dark:text-zinc-400">
+        One model per size (length × width × height, in cases): the average of every pallet in the sessions beside it. Open a session for the
+        average of its own pallets, and a pallet there to see it alone. Until you set a size, its length and width are read from the
+        photos. Each case counts once per pallet, by its worst photo; archived pallets are left out.
+      </p>
+      {lists.size === 0 && <p className="text-zinc-600 dark:text-zinc-400">No pallets yet.</p>}
+      {types.map((t) => (
+        <SizeCard key={t.key} t={t} title="Sessions">
+          <SessionList saved={lists.get(t.key) ?? []} sizes={sizes} />
+        </SizeCard>
+      ))}
+      {waiting.length > 0 && (
+        <article aria-labelledby="waiting" className="panel flex flex-col gap-4 p-4 sm:p-5">
+          <h3 id="waiting" className="text-lg font-semibold tracking-tight">
+            No layer or side photos yet
+          </h3>
+          <SessionList saved={waiting} sizes={sizes} />
+        </article>
+      )}
+      {loose > 0 && !only && (
+        <p className="text-sm text-zinc-500">
+          {plural(loose, "layer photo")} not counted here: saved without a pallet, so there is no size to put{" "}
+          {loose === 1 ? "it" : "them"} under.
+        </p>
+      )}
+    </section>
   );
 }
+
+function ArchivedList({ pallets }: { pallets: Row[] }) {
+  return (
+    <section aria-labelledby="archived" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="archived" className="text-xl font-semibold tracking-tight">
+          Archived pallets
+        </h2>
+        <Link href="/pallets" className="text-sm underline">
+          Back to all current pallets
+        </Link>
+      </div>
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">
+        Archived pallets keep their checks and photos but are left out of the camera page and the problem map. Open one to restore or
+        delete it.
+      </p>
+      {pallets.length ? (
+        <ul className="panel px-4 py-1 text-sm">
+          {pallets.map((p) => (
+            <li key={p.id} className={ROW}>
+              <Link href={`/pallets/${p.id}`} className="break-words font-medium underline">
+                {p.label}
+              </Link>
+              <Counts checks={p.checks} fail={p.fail} review={p.review} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-zinc-600 dark:text-zinc-400">No archived pallets.</p>
+      )}
+    </section>
+  );
+}
+
+/** Sessions shown before the rest are folded away, so a long run doesn't stretch its card. */
+const SESSIONS_SHOWN = 5;
+
+/** Saved pallets with their sessions, newest first, and each pallet's size to change. */
+function SessionList({ saved, sizes }: { saved: SavedPallet<Row>[]; sizes: Sizes }) {
+  return (
+    <ul className="flex flex-col gap-5 text-sm">
+      {saved.map((g) => {
+        const known = sizes.get(g.pallets[0].id);
+        const sessions = sessionsOf(g.pallets);
+        const older = sessions.slice(SESSIONS_SHOWN);
+        return (
+          <li key={g.key} data-pallet={g.name} className="flex min-w-0 flex-col gap-1">
+            <p className="break-words font-semibold">
+              {g.name} <span className="font-normal text-zinc-500">{FLOW_LABEL[g.flow].toLowerCase()}</span>
+            </p>
+            <div className="text-zinc-600 dark:text-zinc-400">
+              <SizeEditor id={g.pallets[0].id} name={g.name} size={known?.size ?? null} layers={known?.layers ?? g.layersPlanned} fromPhotos={known?.from === "photos"} />
+            </div>
+            <ul>
+              {sessions.slice(0, SESSIONS_SHOWN).map((x) => (
+                <SessionRow key={x.id} session={x} />
+              ))}
+            </ul>
+            {older.length > 0 && (
+              <details>
+                <summary className="cursor-pointer text-zinc-500">{plural(older.length, "older session")}</summary>
+                <ul>
+                  {older.map((x) => (
+                    <SessionRow key={x.id} session={x} />
+                  ))}
+                </ul>
+              </details>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const ROW = "flex flex-wrap items-baseline justify-between gap-x-3 border-t border-hairline py-2";
+
+function SessionRow({ session }: { session: PalletSession<Row> }) {
+  const sum = (k: "checks" | "fail" | "review") => session.pallets.reduce((n, p) => n + p[k], 0);
+  return (
+    <li className={ROW}>
+      <Link href={`/pallets/session/${session.id}`} className="font-medium underline">
+        <LocalTime iso={session.startedAt} withDate />
+      </Link>
+      <span className="text-zinc-500">
+        {plural(session.pallets.length, "pallet")}
+        {session.pallets.some((p) => !p.finishedAt) && ", in progress"}
+      </span>
+      <Counts checks={sum("checks")} fail={sum("fail")} review={sum("review")} />
+    </li>
+  );
+}
+
+const FLOW_FILTER: { value: Flow | undefined; label: string }[] = [
+  { value: undefined, label: "All pallets" },
+  { value: "build", label: "Built" },
+  { value: "breakdown", label: "Broken down" },
+];
