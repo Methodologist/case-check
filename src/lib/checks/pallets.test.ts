@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deleteConfirmed, nextLabel } from "./pallets";
+import { caseSizeLabel, deleteConfirmed, nextLabel } from "./pallets";
 
 const at = new Date(2026, 11, 20, 19, 31, 7);
 
@@ -94,5 +94,19 @@ describe("sessionsOf", () => {
       ["a1", "09:30", ["a2", "a3"]], // still one session after its first pallet was deleted
       ["old", "08:00", ["old"]],
     ]);
+  });
+});
+
+describe("case size", () => {
+  it("takes whole millimetres, or null to clear it", () => {
+    expect(palletUpdate.safeParse({ caseSize: { lengthMm: 286, widthMm: 152, heightMm: 222 } }).success).toBe(true);
+    expect(palletUpdate.safeParse({ caseSize: null }).success).toBe(true);
+    expect(palletUpdate.safeParse({ caseSize: { lengthMm: 285.75, widthMm: 152, heightMm: 222 } }).success).toBe(false);
+    expect(palletUpdate.safeParse({ caseSize: { lengthMm: 286, widthMm: 152 } }).success).toBe(false);
+    expect(palletUpdate.safeParse({ caseSize: { lengthMm: 5, widthMm: 152, heightMm: 222 } }).success).toBe(false);
+  });
+
+  it("reads length × width × height", () => {
+    expect(caseSizeLabel({ lengthMm: 286, widthMm: 152, heightMm: 222 })).toBe("286 × 152 × 222 mm");
   });
 });

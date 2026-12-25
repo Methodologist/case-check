@@ -42,7 +42,7 @@ export function TrainingExamples() {
   const m = readManifest();
   if (!m) {
     return (
-      <p className="rounded-lg border border-dashed border-zinc-300 p-4 text-sm text-zinc-500 dark:border-zinc-700">
+      <p className="border border-dashed border-zinc-300 p-4 text-sm text-zinc-500 dark:border-zinc-700">
         Example training photos appear here once the dataset has been converted and the examples exported
         (training/make_examples.py).
       </p>
@@ -52,7 +52,7 @@ export function TrainingExamples() {
     <figure className="flex flex-col gap-3">
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {m.items.map((ex) => (
-          <li key={ex.file} className="group overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800">
+          <li key={ex.file} className="group overflow-hidden border border-zinc-200 dark:border-zinc-800">
             <svg
               viewBox={`0 0 ${ex.width} ${ex.height}`}
               className="block h-auto w-full"

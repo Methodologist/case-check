@@ -59,7 +59,7 @@ export function LineLight({ pallet, line, profile, maxAge }: { pallet: string | 
   const s = signal?.signal ?? "IDLE";
   const look = LOOK[s];
   const light = (
-    <div role="status" aria-live="assertive" className={`flex min-h-[60vh] flex-1 flex-col items-center justify-center gap-4 rounded-2xl p-8 text-center ${look.bg}`}>
+    <div role="status" aria-live="assertive" className={`flex min-h-[60vh] flex-1 flex-col items-center justify-center gap-4 p-8 text-center ${look.bg}`}>
         <p className="text-[clamp(4rem,18vw,14rem)] font-black leading-none tracking-tight">{s}</p>
         <p className="text-xl">{look.note}</p>
         {signal?.check && signal.check.reasons.length > 0 && (

@@ -62,7 +62,7 @@ const TONE = {
 export function AimChecklist({ checks, ready, error }: { checks: AimCheck[]; ready: boolean; error: string | null }) {
   const first = blocker(checks);
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-3 text-sm dark:border-zinc-800" aria-live="polite">
+    <div className="flex flex-col gap-2 border border-zinc-200 p-3 text-sm dark:border-zinc-800" aria-live="polite">
       <p className={`font-semibold ${ready ? TONE.ok : "text-zinc-800 dark:text-zinc-200"}`}>
         {error ? `Live check unavailable: ${error}` : ready ? "Lined up: take the photo" : first ? first.message : "Starting the live check…"}
       </p>

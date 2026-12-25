@@ -12,7 +12,7 @@ const ERRORS: Record<string, string> = {
   NO_BACKEND: "Sign-in isn't set up on this server.",
 };
 
-const input = "rounded-md border border-zinc-300 px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900";
+const input = "border border-zinc-300 px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900";
 
 export default function ResetPasswordPage({ searchParams }: PageProps<"/reset-password">) {
   return (
@@ -53,7 +53,7 @@ async function ResetForm({ searchParams }: { searchParams: PageProps<"/reset-pas
           The same again
           <input name="confirm" type="password" autoComplete="new-password" minLength={12} required className={input} />
         </label>
-        <button type="submit" className="rounded-md bg-foreground px-4 py-2 font-medium text-background hover:opacity-90">
+        <button type="submit" className="bg-foreground px-4 py-2 font-medium text-background hover:opacity-90">
           Set password
         </button>
       </form>

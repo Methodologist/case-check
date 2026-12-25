@@ -199,7 +199,7 @@ export default function HowItWorksPage() {
         </p>
         <ul className="grid gap-3 sm:grid-cols-3">
           {OBJECTIVES.map((o) => (
-            <li key={o.title} className="flex flex-col gap-1 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+            <li key={o.title} className="flex flex-col gap-1 border border-zinc-200 p-4 dark:border-zinc-800">
               <span className="font-medium">{o.title}</span>
               <span className="text-sm text-zinc-600 dark:text-zinc-400">{o.text}</span>
             </li>
@@ -217,16 +217,16 @@ export default function HowItWorksPage() {
         </h2>
         <ol className="grid gap-3 md:grid-cols-5">
           {STEPS.map((s, i) => (
-            <li key={s.title} className="relative flex flex-col gap-2 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+            <li key={s.title} className="relative flex flex-col gap-2 border border-zinc-200 p-4 dark:border-zinc-800">
               <div className="flex items-center gap-2">
-                <span className="inline-flex size-6 items-center justify-center rounded-full bg-foreground text-xs font-bold text-background">
+                <span className="inline-flex size-6 items-center justify-center bg-foreground text-xs font-bold text-background">
                   {i + 1}
                 </span>
                 <span className="font-medium">{s.title}</span>
               </div>
               <p className="text-sm text-zinc-600 dark:text-zinc-400">{s.text}</p>
               <p className="mt-auto pt-2 text-xs font-medium uppercase tracking-wide text-zinc-500">{s.who}</p>
-              <p className={`rounded-md border px-2 py-1 text-xs ${STATUS_STYLE[s.status]}`}>
+              <p className={`border px-2 py-1 text-xs ${STATUS_STYLE[s.status]}`}>
                 <span className="font-semibold">{s.status}:</span> {s.note}
               </p>
               {i < STEPS.length - 1 && (
@@ -247,7 +247,7 @@ export default function HowItWorksPage() {
         <h2 id="split" className="sr-only">
           What the model does and what the rules do
         </h2>
-        <div className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-5 dark:border-zinc-800">
+        <div className="flex flex-col gap-2 border border-zinc-200 p-5 dark:border-zinc-800">
           <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Trained models</p>
           <p className="font-medium">Answer two questions: where is each carton, and does it look damaged?</p>
           <ul className="list-disc pl-5 text-sm text-zinc-600 dark:text-zinc-400">
@@ -259,7 +259,7 @@ export default function HowItWorksPage() {
             <li>Both run in the phone&apos;s browser, so photos don&apos;t need to be sent anywhere to be checked.</li>
           </ul>
         </div>
-        <div className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-5 dark:border-zinc-800">
+        <div className="flex flex-col gap-2 border border-zinc-200 p-5 dark:border-zinc-800">
           <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Fixed rules</p>
           <p className="font-medium">Answer the other one: is that OK?</p>
           <ul className="list-disc pl-5 text-sm text-zinc-600 dark:text-zinc-400">
@@ -394,7 +394,7 @@ export default function HowItWorksPage() {
             ["Train on the GPU", "A small YOLO segmentation model, a few hours on a desktop graphics card."],
             ["Run on the phone", "Exported as one file of about 11 MB that runs in the browser."],
           ].map(([title, text], i, all) => (
-            <li key={title} className="relative flex flex-col gap-1 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+            <li key={title} className="relative flex flex-col gap-1 border border-zinc-200 p-4 dark:border-zinc-800">
               <p className="font-medium">{title}</p>
               <p className="text-sm text-zinc-600 dark:text-zinc-400">{text}</p>
               {i < all.length - 1 && (
@@ -411,7 +411,7 @@ export default function HowItWorksPage() {
         </ol>
         <h3 className="mt-2 font-semibold">What the model learns from</h3>
         <TrainingExamples />
-        <div className="flex flex-col gap-1 rounded-lg border border-dashed border-zinc-300 p-4 text-sm text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
+        <div className="flex flex-col gap-1 border border-dashed border-zinc-300 p-4 text-sm text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
           <p className="font-medium text-foreground">Then, to fit our own line</p>
           <p>
             Add computer-drawn layers seen from above, then fine-tune on overhead photos taken with this app. Each
@@ -427,10 +427,10 @@ export default function HowItWorksPage() {
       </section>
 
       <div className="flex flex-wrap gap-3">
-        <Link href="/capture" className="rounded-md bg-foreground px-4 py-2 font-medium text-background">
+        <Link href="/capture" className="bg-foreground px-4 py-2 font-medium text-background">
           Open the camera
         </Link>
-        <Link href="/results" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
+        <Link href="/results" className="border border-zinc-300 px-4 py-2 dark:border-zinc-700">
           Open the dashboard
         </Link>
       </div>
@@ -442,7 +442,7 @@ function Panel({ n, title, children }: { n: number; title: string; children: Rea
   return (
     <div className="flex flex-col gap-2">
       <p className="flex items-center gap-2 font-medium">
-        <span className="inline-flex size-6 items-center justify-center rounded-full border border-zinc-400 text-xs font-bold">
+        <span className="inline-flex size-6 items-center justify-center border border-zinc-400 text-xs font-bold">
           {n}
         </span>
         {title}
@@ -454,7 +454,7 @@ function Panel({ n, title, children }: { n: number; title: string; children: Rea
 
 function Findings({ findings, label }: { findings: Finding[]; label: string }) {
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+    <div className="flex flex-col gap-2 border border-zinc-200 p-4 dark:border-zinc-800">
       <p className="flex items-center gap-3 font-medium">
         {label}: <VerdictBadge verdict={combine(findings)} />
       </p>

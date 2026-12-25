@@ -39,7 +39,7 @@ export function VerdictSplit({ counts }: { counts: Record<Verdict, number> }) {
               onPointerEnter={() => setActive(v)}
               onFocus={() => setActive(v)}
               onBlur={() => setActive(null)}
-              className={`${FILL[v]} ${INK[v]} flex items-center rounded-[4px] px-2 text-xs font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-white ${active === v ? "brightness-110" : ""}`}
+              className={`${FILL[v]} ${INK[v]} flex items-center px-2 text-xs font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-white ${active === v ? "brightness-110" : ""}`}
               style={{ flexGrow: counts[v], flexBasis: 0 }}
             >
               {/* Printed only where it fits; otherwise the read-out and the legend carry it. */}
@@ -50,7 +50,7 @@ export function VerdictSplit({ counts }: { counts: Record<Verdict, number> }) {
         {active && (
           <p
             role="status"
-            className="pointer-events-none absolute -top-2 left-1/2 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-lg border border-hairline bg-surface-raised/95 px-3 py-1.5 text-xs shadow-xl"
+            className="pointer-events-none absolute -top-2 left-1/2 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap border border-hairline bg-surface-raised/95 px-3 py-1.5 text-xs shadow-xl"
           >
             <span className="font-semibold tabular-nums text-white">{counts[active]}</span>{" "}
             <span className="text-muted">
@@ -89,13 +89,13 @@ export function ReasonBars({ reasons, checks }: { reasons: { code: string; label
           onPointerEnter={() => setActive(r.code)}
           onFocus={() => setActive(r.code)}
           onBlur={() => setActive(null)}
-          className="group relative grid grid-cols-[minmax(7rem,10rem)_1fr] items-center gap-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-series-1"
+          className="group relative grid grid-cols-[minmax(7rem,10rem)_1fr] items-center gap-3 outline-none focus-visible:ring-2 focus-visible:ring-series-1"
         >
           <span className="truncate text-sm text-zinc-300">{r.label}</span>
           <span className="flex items-center gap-2">
             <span className="h-3 flex-1 border-l border-axis">
               <span
-                className={`block h-full rounded-r-[4px] bg-series-1 transition ${active === r.code ? "brightness-125" : ""}`}
+                className={`block h-full bg-series-1 transition ${active === r.code ? "brightness-125" : ""}`}
                 style={{ width: `${(r.count / max) * 100}%` }}
               />
             </span>
@@ -104,7 +104,7 @@ export function ReasonBars({ reasons, checks }: { reasons: { code: string; label
           {active === r.code && (
             <span
               role="status"
-              className="pointer-events-none absolute right-10 -top-1 z-10 -translate-y-full whitespace-nowrap rounded-lg border border-hairline bg-surface-raised/95 px-3 py-1.5 text-xs shadow-xl"
+              className="pointer-events-none absolute right-10 -top-1 z-10 -translate-y-full whitespace-nowrap border border-hairline bg-surface-raised/95 px-3 py-1.5 text-xs shadow-xl"
             >
               <span className="font-semibold tabular-nums text-white">{pct(r.count / Math.max(1, checks))}</span>{" "}
               <span className="text-muted">of checks · {r.count} of {checks}</span>

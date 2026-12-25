@@ -180,12 +180,15 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
 
       const camera = new THREE.PerspectiveCamera(35, 1, 0.05, 50);
       const target = new THREE.Vector3(0, scene.height / 2, 0);
-      const span = Math.max(1.6, scene.height * 1.4);
+      // Framed to the pallet's size: a pallet drawn at its real size (cases' size set) may be smaller than the usual one.
+      const wood = scene.boxes.find((b) => b.id === "pallet");
+      const wide = wood ? Math.max(wood.sx, wood.sz) : PALLET.length;
+      const span = Math.max((1.6 * wide) / PALLET.length, scene.height * 1.4);
 
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.target.copy(target);
       controls.enablePan = false;
-      controls.minDistance = 1.2;
+      controls.minDistance = Math.min(1.2, span * 0.75);
       controls.maxDistance = 8;
       controls.maxPolarAngle = Math.PI / 2 - 0.05; // never below the floor
 
@@ -249,9 +252,9 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
           color: "#e4e4e7",
           background: "rgba(24, 24, 27, 0.82)",
           border: "1px solid rgba(255, 255, 255, 0.22)",
-          borderRadius: "4px",
+          borderRadius: "0",
           padding: "1px 6px",
-          font: "500 11px/16px var(--font-geist-sans), system-ui, sans-serif",
+          font: "500 11px/16px var(--font-geist-mono), ui-monospace, monospace",
           whiteSpace: "nowrap",
         });
         const obj = new CSS2DObject(tag);
@@ -308,9 +311,9 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
         Object.assign(tag.style, {
           color: "#fff",
           background: "rgba(11, 11, 13, 0.62)",
-          borderRadius: "999px",
+          borderRadius: "0",
           padding: "0 5px",
-          font: "600 11px/16px var(--font-geist-sans), system-ui, sans-serif",
+          font: "600 11px/16px var(--font-geist-mono), ui-monospace, monospace",
           fontVariantNumeric: "tabular-nums",
           whiteSpace: "nowrap",
           position: "absolute",
@@ -335,7 +338,7 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
           top: "-2.5px",
           width: "5px",
           height: "5px",
-          borderRadius: "50%",
+          borderRadius: "0",
           background: "#fff",
           boxShadow: "0 0 0 1px rgba(11, 11, 13, 0.7)",
         });
@@ -649,7 +652,7 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
               key={v}
               type="button"
               onClick={() => viewRef.current?.(v)}
-              className="rounded border border-hairline bg-surface-raised/80 px-2 py-1 text-zinc-300 hover:bg-surface-raised"
+              className="border border-hairline bg-surface-raised/80 px-2 py-1 text-zinc-300 hover:bg-surface-raised"
             >
               {v === "turned" ? "Reset" : v === "top" ? "From above" : "Front"}
             </button>
@@ -659,7 +662,7 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
           <button
             type="button"
             onClick={putBack}
-            className="absolute left-2 top-2 rounded border border-hairline bg-surface-raised/90 px-2 py-1 text-xs text-zinc-200 hover:bg-surface-raised"
+            className="absolute left-2 top-2 border border-hairline bg-surface-raised/90 px-2 py-1 text-xs text-zinc-200 hover:bg-surface-raised"
           >
             Put layer {open + 1} back
           </button>
@@ -669,7 +672,7 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-zinc-400">
         {legend.map((l) => (
           <li key={l.tone} className="flex items-center gap-1.5">
-            <span aria-hidden className={`inline-block size-3 rounded-sm ${DOT[l.tone]}`} />
+            <span aria-hidden className={`inline-block size-3 ${DOT[l.tone]}`} />
             {l.label}
           </li>
         ))}
@@ -681,7 +684,7 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
         {picked ? (
           <div className="flex flex-col gap-1">
             <p className="flex flex-wrap items-center gap-2 font-medium">
-              <span aria-hidden className={`inline-block size-3 rounded-sm ${DOT[picked.pick.tone]}`} />
+              <span aria-hidden className={`inline-block size-3 ${DOT[picked.pick.tone]}`} />
               {picked.pick.title}: {picked.pick.status}
             </p>
             <ul className="text-zinc-300">

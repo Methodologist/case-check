@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Finding, Verdict } from "@/lib/results/types";
-import { applyRecheck, matchCases, recheckInput, sameFindings, type RecheckInput } from "./recheck";
+import type { LineCheck } from "@/lib/records/types";
+import { applyRecheck, matchCases, recheckInput, sameFindings, type RecheckInput, photosToRecheck } from "./recheck";
 
 const AT = "2026-12-21T12:00:00.000Z";
 const box = (i: number) => ({ x: (i % 2) * 0.5, y: Math.floor(i / 2) * 0.5, w: 0.48, h: 0.48 });
@@ -41,6 +42,18 @@ describe("applyRecheck", () => {
     expect(next.verdict).toBe("fail");
     expect(cases(next)).toEqual(["pass", "fail", "pass", null]);
     expect(next.details.rechecks).toEqual([{ at: AT, drawn: false, was: { verdict: "pass", findings: [], scores: [0.5, 0.1, 0.1, 0.1] } }]);
+  });
+
+  it("replaces the barcode list only when codes were read again, never changing the verdict", () => {
+    const old = saved("pass", [], ["pass", "pass", "pass", "pass"], "pass");
+    old.details.codes = [{ format: "ITF14", text: "A", case: "2-1" }];
+    const codes = [{ format: "QRCode", text: "B", case: "2-2" }];
+    const read = applyRecheck(old, { ...clean, codes, codesNote: null }, AT)!;
+    expect(read.details).toMatchObject({ codes, codesNote: null, codesUnread: [] });
+    expect(read.verdict).toBe("pass");
+    expect(applyRecheck(old, clean, AT)!.details.codes).toEqual(old.details.codes);
+    expect(applyRecheck(old, { ...clean, codes: null, codesNote: "failed" }, AT)!.details).toMatchObject({ codes: null, codesNote: "failed" });
+    expect(recheckInput.safeParse({ ...clean, codes: [{ format: "QRCode", text: "x".repeat(301), case: null }] }).success).toBe(false);
   });
 
   it("notes when the picture drawn again leaves the alignment out", () => {
@@ -126,5 +139,19 @@ describe("sameFindings", () => {
     expect(sameFindings([gap], [{ ...gap, detail: gap.detail.replace("5.0", "5.3") }])).toBe(true);
     expect(sameFindings([gap], [{ ...gap, verdict: "fail" }])).toBe(false);
     expect(sameFindings([gap], [])).toBe(false);
+  });
+});
+
+describe("photosToRecheck order", () => {
+  const photo = (id: string, at: string) => ({ id, kind: "layer", verdict: "pass", capturedAt: at, palletId: "p", layer: 1, summary: "", findings: [], casesFound: 1, hasPhoto: true, hasOverlay: false, sample: false, details: {} }) as LineCheck;
+  // Newest first, as the checks are read.
+  const checks = [photo("retake-1", "2026-12-23T10:09:00Z"), photo("case", "2026-12-23T10:05:00Z"), photo("step-2", "2026-12-23T10:02:00Z"), photo("step-1-old", "2026-12-23T10:01:00Z")];
+
+  it("goes through a pallet's steps in order, a retake at its own step, then the rest oldest first", () => {
+    expect(photosToRecheck(checks, ["retake-1", "step-2", null]).map((p) => p.id)).toEqual(["retake-1", "step-2", "step-1-old", "case"]);
+  });
+
+  it("goes oldest first with no steps to follow", () => {
+    expect(photosToRecheck(checks).map((p) => p.id)).toEqual(["step-1-old", "step-2", "case", "retake-1"]);
   });
 });

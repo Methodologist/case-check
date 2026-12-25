@@ -160,8 +160,8 @@ export function PalletPicker({
   // The saved pallet in use: the one the current pallet belongs to, or one picked with none open yet.
   const group = pallet ? saved.find((g) => g.pallets.some((p) => p.id === pallet.id)) : saved.find((g) => g.key === picked);
   const run = group && pallet ? sessionsOf(group.pallets).find((x) => x.id === sessionKey(pallet)) : undefined;
-  const field = "rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
-  const button = "rounded-md border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700";
+  const field = "border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
+  const button = "border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700";
   const time = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   return (
     <fieldset className="flex flex-col gap-2 text-sm">
@@ -230,7 +230,7 @@ export function PalletPicker({
               onClick={() =>
                 void start({ label: nextLabel(group.name, group.flow), flow: group.flow, layersPlanned: group.layersPlanned, size: group.size, patternId: group.patternId })
               }
-              className="rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
+              className="bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
             >
               Start a session of {group.name}
             </button>
@@ -294,7 +294,7 @@ export function PalletPicker({
               }
             }}
             disabled={busy || !sizeOk}
-            className="rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
+            className="bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
           >
             Save and start the first session
           </button>

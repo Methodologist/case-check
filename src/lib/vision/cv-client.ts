@@ -11,6 +11,13 @@ export interface CvReading {
   height: number;
   markers: SeenMarker[];
   sharpness: number;
+  /** Where OpenCV's finders see a barcode or QR code, read or not (only when asked for); corners in the bitmap's pixels. */
+  codeShapes?: CodeShape[];
+}
+
+export interface CodeShape {
+  kind: "barcode" | "qr";
+  corners: { x: number; y: number }[];
 }
 
 type Reply = ({ ok: true } & CvReading) | { ok: false; message: string };
@@ -26,7 +33,7 @@ function getWorker(): Worker {
     const p = pending.get(data.id);
     if (!p) return;
     pending.delete(data.id);
-    if (data.ok) p.resolve({ width: data.width, height: data.height, markers: data.markers, sharpness: data.sharpness });
+    if (data.ok) p.resolve({ width: data.width, height: data.height, markers: data.markers, sharpness: data.sharpness, codeShapes: data.codeShapes });
     else p.reject(new Error(data.message));
   };
   w.onerror = (e) => {
@@ -42,13 +49,13 @@ function getWorker(): Worker {
 /**
  * Finds markers and measures sharpness. Works on a copy scaled so its longer side is at most
  * maxSide (smaller is faster; corners are mapped back to the bitmap's pixels). Takes ownership of
- * the bitmap (it is closed).
+ * the bitmap (it is closed). `codes`: also look for barcode and QR shapes (taken photos, not the live view).
  */
-export function analyzeImage(bitmap: ImageBitmap, maxSide = 1280): Promise<CvReading> {
+export function analyzeImage(bitmap: ImageBitmap, maxSide = 1280, codes = false): Promise<CvReading> {
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    getWorker().postMessage({ id, bitmap, maxSide }, [bitmap]);
+    getWorker().postMessage({ id, bitmap, maxSide, codes }, [bitmap]);
   });
 }
 

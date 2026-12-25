@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { layerPattern } from "@/lib/results/patterns";
 import type { CheckKind, Finding } from "@/lib/results/types";
 import {
@@ -35,6 +35,8 @@ import { canvasJpeg, layoutOf, overallVerdict, shrinkJpeg, toSavedInput } from "
 import { useAimAssist } from "./use-aim-assist";
 import { SAVED_PHOTO_SIDE } from "@/lib/checks/saved";
 import { CheckBadge } from "@/components/verdict";
+import { CodeList } from "@/components/code-list";
+import { casesWithoutCode } from "@/lib/checks/codes";
 import { FocusFrame } from "@/components/focus-frame";
 import { focusOfCheck } from "@/lib/checks/focus";
 
@@ -120,13 +122,11 @@ function describeError(e: unknown): string {
 }
 
 export function CaptureClient() {
-  const [chosenKind, setKind] = useState<CheckKind>("case");
   const [camera, setCamera] = useState<CameraState>({ status: "off" });
   const [shots, setShots] = useState<Shot[]>([]);
   const [model, setModel] = useState<ModelState>("loading");
   const [damageModel, setDamageModel] = useState<DamageModelState>("unknown");
   const [markerMm, setMarkerMm] = useState(DEFAULT_MARKER_MM);
-  const [chosenLayer, setLayerNo] = useState(1);
   const [pallet, setPallet] = useState<LinePallet | null>(null);
   const [verifyRun, setVerify] = useState<VerifyRun | null>(null);
   // The run as it is now, for a save that finishes after the photo was taken (which photo a retake replaces).
@@ -135,12 +135,21 @@ export function CaptureClient() {
     verifyRef.current = verifyRun;
   }, [verifyRun]);
   const runCounter = useRef(0);
+  /**
+   * Picking a pallet (or carrying on with one) starts its guided sequence straight away when its number of layers is
+   * known; otherwise the sequence asks for it. Stable: the pallets hook keeps the first one it is given.
+   */
+  const choosePallet = useCallback((p: LinePallet | null) => {
+    setPallet(p);
+    if (p && p.layersPlanned && !p.finishedAt) setVerify((v) => (v?.palletId === p.id ? v : startRun(p, p.layersPlanned!, ++runCounter.current)));
+  }, []);
   // The sequence belongs to the pallet it started on: picking another (or none) ends it.
   const verify = verifyRun && verifyRun.palletId === pallet?.id ? verifyRun : null;
   const verifyStep = verify && verify.at < verify.steps.length ? verify.steps[verify.at] : null;
-  // While it runs, it decides what the next photo is: a layer from above, or one side.
-  const kind: CheckKind = verifyStep?.kind ?? chosenKind;
-  const layerNo = verifyStep?.kind === "layer" ? verifyStep.layer : chosenLayer;
+  // The sequence decides what the next photo is: a layer from above, or one side. Signed out (nothing is saved, so no
+  // pallet or sequence), a photo is checked as a layer from above.
+  const kind: CheckKind = verifyStep?.kind ?? "layer";
+  const layerNo = verifyStep?.kind === "layer" ? verifyStep.layer : 1;
   const [captureMode, setCaptureMode] = useState<CaptureMode>("manual");
   const unattended = captureMode === "still" || captureMode === "fixed";
   const fixedRef = useRef<FixedCameraState>(FIXED_CAMERA_START);
@@ -156,7 +165,7 @@ export function CaptureClient() {
   /** Each shot's "What it found" canvas, saved alongside the photo. */
   const overlaysRef = useRef(new Map<number, HTMLCanvasElement>());
   const [session, setSession] = useState<SessionState>(null);
-  const palletsApi = usePallets(!!session?.signedIn, setPallet);
+  const palletsApi = usePallets(!!session?.signedIn, choosePallet);
   // The picked pallet's line, if it has a PLC profile: its newest result is shown as the PLC would get it.
   const lineProfiles = useLineProfiles(!!session?.signedIn);
   const lineProfile = pallet ? (lineProfiles.find((l) => sameLine(l.line, palletBase(pallet.label))) ?? null) : null;
@@ -176,7 +185,8 @@ export function CaptureClient() {
     if (!pallet) return;
     const layers = verify ? verify.steps.filter((x) => x.kind === "layer").length : null;
     const next = await palletsApi.finishAndNext(pallet);
-    if (next && layers) setVerify(startRun(next, layers, ++runCounter.current));
+    // With its layers known, picking it has already started its sequence.
+    if (next && !next.layersPlanned && layers) setVerify(startRun(next, layers, ++runCounter.current));
   }
 
   useEffect(() => {
@@ -395,48 +405,14 @@ export function CaptureClient() {
     }
   }
 
-  const mode = MODES.find((m) => m.kind === kind)!;
   const live = camera.status === "on";
+  // Signed in, photos are the steps of a pallet's sequence: the camera comes up when there is a step to take.
+  const cameraWanted = (session !== null && !session.signedIn) || !!verifyStep;
 
   return (
     <div className="flex flex-col gap-6">
       {/* The camera keeps a phone-like width; checked photos below use the full page width. */}
       <div className="flex w-full max-w-3xl flex-col gap-6">
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-sm font-medium">What are you checking?</legend>
-          <div className="flex flex-wrap gap-2">
-            {MODES.map((m) => (
-              <label
-                key={m.kind}
-                className={`cursor-pointer rounded-full border px-4 py-2 text-sm has-[:focus-visible]:outline-2 ${
-                  kind === m.kind
-                    ? "border-foreground bg-foreground text-background"
-                    : "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="kind"
-                  value={m.kind}
-                  checked={kind === m.kind}
-                  disabled={!!verifyStep}
-                  onChange={() => setKind(m.kind)}
-                  className="sr-only"
-                />
-                {m.label}
-              </label>
-            ))}
-          </div>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            {mode.hint}{" "}
-            {kind !== "pallet" && (
-              <Link href="/marker" className="underline">
-                Print the markers
-              </Link>
-            )}
-          </p>
-        </fieldset>
-
         <PalletPicker signedIn={!!session?.signedIn} kind={kind} pallet={pallet} api={palletsApi} />
 
         <VerificationBar
@@ -450,9 +426,21 @@ export function CaptureClient() {
           onNext={() => void nextPallet()}
         />
 
-        <section className="flex flex-col gap-3">
+        {!cameraWanted && session?.signedIn && (
+          <p className="panel p-4 text-sm text-zinc-600 dark:text-zinc-400">
+            {pallet ? "All steps are taken. Tap a step above to retake it, or finish this pallet and start the next." : "Pick a pallet or start a new one: its steps and the camera come up here."}
+          </p>
+        )}
+        {session && !session.signedIn && (
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            Not signed in: try it here. Each photo is checked as a layer from above, on this device, and nothing is saved.
+          </p>
+        )}
+
+        {/* Hidden rather than removed, so a running camera keeps its video. */}
+        <section className={`flex flex-col gap-3 ${cameraWanted ? "" : "hidden"}`}>
           <div
-            className={`relative overflow-hidden rounded-lg bg-zinc-900 ring-4 transition-colors ${
+            className={`relative overflow-hidden bg-zinc-900 ring-4 transition-colors ${
               live && aim?.ready ? "ring-emerald-500" : "ring-transparent"
             }`}
             style={{ aspectRatio: "16 / 9" }}
@@ -472,7 +460,7 @@ export function CaptureClient() {
           <div className="flex items-end justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {live ? (
-              <button type="button" onClick={stopCamera} className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
+              <button type="button" onClick={stopCamera} className="border border-zinc-300 px-4 py-2 dark:border-zinc-700">
                 Stop camera
               </button>
             ) : (
@@ -480,15 +468,11 @@ export function CaptureClient() {
                 type="button"
                 onClick={startCamera}
                 disabled={camera.status === "starting"}
-                className="rounded-md bg-foreground px-4 py-2 font-medium text-background disabled:opacity-50"
+                className="bg-foreground px-4 py-2 font-medium text-background disabled:opacity-50"
               >
                 Start camera
               </button>
             )}
-            <label className="cursor-pointer rounded-md border border-zinc-300 px-4 py-2 has-[:focus-visible]:outline-2 dark:border-zinc-700">
-              Use the camera app
-              <input type="file" accept="image/*" capture="environment" onChange={fromFile} className="sr-only" />
-            </label>
           </div>
           <div className="flex shrink-0 flex-col items-end gap-2">
             <PalletCounter
@@ -504,15 +488,21 @@ export function CaptureClient() {
                 type="button"
                 onClick={() => takePhoto()}
                 aria-label="Take photo"
-                className="flex items-center gap-2 rounded-full bg-foreground px-6 py-3 text-base font-semibold text-background shadow-lg active:scale-95"
+                className="flex items-center gap-2 bg-foreground px-6 py-3 text-base font-semibold text-background shadow-lg active:scale-95"
               >
-                <span aria-hidden className="inline-block size-4 rounded-full border-2 border-background" />
+                <span aria-hidden className="inline-block size-4 border-2 border-background" />
                 Take photo
               </button>
             )}
           </div>
           </div>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+          <details className="text-sm">
+            <summary className="cursor-pointer text-zinc-500">Camera settings</summary>
+            <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-2">
+            <label className="cursor-pointer border border-zinc-300 px-3 py-1 has-[:focus-visible]:outline-2 dark:border-zinc-700">
+              Use the camera app instead
+              <input type="file" accept="image/*" capture="environment" onChange={fromFile} className="sr-only" />
+            </label>
             <label className="flex items-center gap-2">
               Take the photo
               <select
@@ -524,7 +514,7 @@ export function CaptureClient() {
                   setStillStatus(null);
                   setCaptureMode(e.target.value as CaptureMode);
                 }}
-                className="rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
+                className="border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
               >
                 {CAPTURE_MODES.map((m) => (
                   <option key={m.value} value={m.value}>
@@ -556,29 +546,12 @@ export function CaptureClient() {
                   const v = Number(e.target.value);
                   if (v > 0) setMarkerMm(v);
                 }}
-                className="w-20 rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
+                className="w-20 border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
               />
               mm
             </label>
-            {kind === "layer" && (
-              <label className="flex items-center gap-2">
-                Layer number
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  step={1}
-                  value={layerNo}
-                  onChange={(e) => {
-                    const v = Math.round(Number(e.target.value));
-                    if (v >= 1) setLayerNo(v);
-                  }}
-                  className="w-16 rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
-                />
-                <span className="text-zinc-500">({layerPattern(PATTERN, layerNo).name} of {PATTERN.name.toLowerCase()})</span>
-              </label>
-            )}
-          </div>
+            </div>
+          </details>
         </section>
 
       </div>
@@ -589,7 +562,7 @@ export function CaptureClient() {
           <ModelStatus state={model} damage={damageModel} />
         </div>
         {shots.length === 0 ? (
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">None yet. Take or choose a photo of one or more cases.</p>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">None yet.</p>
         ) : (
           <ul className="flex flex-col gap-6">
             {inProcessOrder(shots, verifyRun?.run ?? null).map((s) => (
@@ -619,10 +592,8 @@ export function CaptureClient() {
           </ul>
         )}
         <p className="text-sm text-zinc-500">
-          The checks run here on this device. A photo leaves it only when you press &quot;Save check&quot; (signed in), and then
-          only you can see it, under Saved checks. Each case gets two checks: alignment (how it sits against its
-          neighbours or the layer plan) and damage (a second model looks for crushed, torn or dented cases). The
-          tape and label checks are not built yet.
+          Checked here on this device: alignment (how each case sits against its neighbours) and damage. Signed in, each step&apos;s
+          photo is saved to its pallet, where only you can see it.
         </p>
       </section>
     </div>
@@ -640,7 +611,7 @@ function StackLight({ shot }: { shot: Shot }) {
   if (shot.check.status === "error") return null;
   const light = shot.check.status === "done" ? LIGHT[signalOf(overallVerdict(shot.check.check))] : null;
   return (
-    <div role="status" aria-live="polite" className={`flex items-center justify-between gap-3 rounded-lg px-4 py-3 ${light ? light.ring : "bg-zinc-800 text-zinc-300"}`}>
+    <div role="status" aria-live="polite" className={`flex items-center justify-between gap-3 px-4 py-3 ${light ? light.ring : "bg-zinc-800 text-zinc-300"}`}>
       <span className="text-2xl font-bold tracking-wide">{light ? light.text : "Checking…"}</span>
       <span className="text-sm">
         {light ? light.note : ""}
@@ -693,7 +664,7 @@ function ShotView({ shot, label, onDrawn }: { shot: Shot; label: string; onDrawn
   const found =
     done ? (
       <>
-        <FocusFrame focus={focus} className="rounded-md bg-zinc-100 dark:bg-zinc-900">
+        <FocusFrame focus={focus} className="bg-zinc-100 dark:bg-zinc-900">
           {(cls) => (
             <CartonOverlay url={shot.url} check={done} label={`${label}, what the checks found`} onDrawn={onDrawn} showHeat={heat} className={cls} />
           )}
@@ -706,7 +677,7 @@ function ShotView({ shot, label, onDrawn }: { shot: Shot; label: string; onDrawn
         )}
       </>
     ) : (
-      <div className="flex aspect-[4/3] w-full items-center justify-center rounded-md bg-zinc-100 text-zinc-500 dark:bg-zinc-900">
+      <div className="flex aspect-[4/3] w-full items-center justify-center bg-zinc-100 text-zinc-500 dark:bg-zinc-900">
         {shot.check.status === "checking" ? "Checking…" : "Check failed"}
       </div>
     );
@@ -714,7 +685,7 @@ function ShotView({ shot, label, onDrawn }: { shot: Shot; label: string; onDrawn
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       <figure className="flex flex-col gap-1">
         <figcaption className={caption}>Photo</figcaption>
-        <FocusFrame focus={focus} className="rounded-md bg-zinc-100 dark:bg-zinc-900">
+        <FocusFrame focus={focus} className="bg-zinc-100 dark:bg-zinc-900">
           {(cls) => (
             // A local photo just taken (blob URL): next/image can't optimise it, so a plain img is right.
             // eslint-disable-next-line @next/next/no-img-element
@@ -771,6 +742,15 @@ function ShotSummary({ shot }: { shot: Shot }) {
       {damage && <span>{damage.summary}</span>}
       {damage && <FindingList findings={damage.findings} />}
       {damageNote && <span className="text-amber-700 dark:text-amber-400">{damageNote}</span>}
+      {check.check.codes !== undefined && (
+        <CodeList
+          codes={check.check.codes}
+          note={check.check.codesNote}
+          unread={(check.check.codesUnread ?? []).map((u) => u.case ?? "a spot not on any case")}
+          missing={casesWithoutCode(result.cartons.map((_, i) => caseName(check.check, i)), check.check.codes ?? [], check.check.codesUnread ?? [])}
+          compact
+        />
+      )}
     </div>
   );
 }
@@ -816,7 +796,7 @@ function SaveControl({ shot, session, onSave }: { shot: Shot; session: SessionSt
         type="button"
         onClick={onSave}
         disabled={save.status === "saving"}
-        className="rounded-md bg-foreground px-3 py-1.5 font-medium text-background hover:opacity-90 disabled:opacity-50"
+        className="bg-foreground px-3 py-1.5 font-medium text-background hover:opacity-90 disabled:opacity-50"
       >
         {save.status === "saving" ? "Saving…" : save.status === "error" ? "Try again" : "Save check"}
       </button>

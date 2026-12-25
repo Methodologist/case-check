@@ -43,7 +43,7 @@ export function LayerView({
         role="img"
         aria-label={caption}
       >
-        <rect x={0} y={0} width={pallet.lengthMm} height={pallet.widthMm} rx={6} className="fill-pallet" />
+        <rect x={0} y={0} width={pallet.lengthMm} height={pallet.widthMm} className="fill-pallet" />
         {layer.slots.map((r, i) => {
           const n = i + 1;
           const s = bySlot.get(n);
@@ -58,7 +58,6 @@ export function LayerView({
                 y={r.y + 4}
                 width={r.w - 8}
                 height={r.h - 8}
-                rx={6}
                 className="fill-none stroke-zinc-500"
                 strokeWidth={3}
                 strokeDasharray="14 10"
@@ -70,12 +69,11 @@ export function LayerView({
                     y={-r.h / 2 + 6}
                     width={r.w - 12}
                     height={r.h - 12}
-                    rx={8}
                     className={`${style ? style.stroke : "stroke-zinc-500"} fill-cardboard`}
                     strokeWidth={style && s.verdict !== "pass" ? 10 : 4}
                   />
                   {style && s.verdict !== "pass" && (
-                    <rect x={-r.w / 2 + 6} y={-r.h / 2 + 6} width={r.w - 12} height={r.h - 12} rx={8} className={style.fill} />
+                    <rect x={-r.w / 2 + 6} y={-r.h / 2 + 6} width={r.w - 12} height={r.h - 12} className={style.fill} />
                   )}
                 </g>
               )}

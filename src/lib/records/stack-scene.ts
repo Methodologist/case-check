@@ -7,6 +7,7 @@
  * the front), y is up, z runs from the back (-) to the front (+), so the front side faces +z.
  */
 import type { Verdict } from "../results/types";
+import type { CaseSize } from "./types";
 import { heatOf, type CaseMarks, type CaseTally, type MarkFace, type Problem, type ZoneCount } from "./marks";
 import { gridOf, outerSides, worse, zoneOf, type Hotspots, type StackCase, type StackModel, type StackView, type ZoneMap } from "./stack";
 import { FACE_LABEL, FACES, type Face } from "./verification";
@@ -146,14 +147,164 @@ const GUESS = "Case height is a standard guess";
 const FROM_BESIDE = "A side photo has to be taken from beside the stack, level with its middle: from above it shows the tops, not the height.";
 
 /**
- * How tall one layer is, from the side photos. The layer photos give the cases' width and depth; a side photo gives
+ * How tall one layer is: from the cases' size where the owner set it (realSize, which draws the pallet at its real
+ * size and notes when the photos disagree with it), else from the side photos. The layer photos give the cases' width and depth; a side photo gives
  * the shape of that side (width over height). The front and back are as wide as the drawn layer is long, the left
  * and right as wide as it is deep, so each side's photo gives the stack's height, and with its rows of cases one
  * layer's. A photo is only used when it shows as many rows as the pallet has layers, and as many cases across as
  * the layers do on that side; and only when the sides agree, so photos taken from above (which show the tops at a
  * quarter turn) don't squash the stack. Otherwise LAYER_H, saying why.
  */
-export function layerHeight(model: { layers: StackModel["layers"]; sides: StackModel["sides"] }, { L, W }: Footprint): LayerHeight {
+export function layerHeight(model: { layers: StackModel["layers"]; sides: StackModel["sides"] }, fp: Footprint, caseSize?: CaseSize | null): LayerHeight {
+  if (!caseSize) return sideHeight(model, fp);
+  // fp is the real footprint (realSize) here, in metres, so a measured side's height is in metres too.
+  const photos = sideHeight(model, fp);
+  const layerH = caseSize.heightMm / 1000;
+  const notes = [sizeNote(caseSize)];
+  const advice = orient(topShape(model.layers), caseSize) ?? facing(topAcross(model.layers), caseSize);
+  if (advice) notes.push(advice);
+  if (photos.measured && Math.max(photos.layerH, layerH) / Math.min(photos.layerH, layerH) > AGREE) {
+    notes.push(`The side photos measure the cases ${(photos.layerH / layerH).toFixed(1)} times as tall as that: check the height.`);
+  }
+  return { layerH, measured: true, note: notes.join(" ") };
+}
+
+const medianOf = (vs: number[]) => {
+  const s = vs.toSorted((a, b) => a - b);
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+
+/** How long the cases' tops look against how wide, from above, in the layer photos (their middle); null with none. */
+function topShape(layers: StackModel["layers"]): number | null {
+  const seen = layers.flatMap((v) =>
+    v?.placement === "measured" && v.aspect ? v.cases.map((k) => Math.max(k.w * v.aspect!, k.h) / Math.min(k.w * v.aspect!, k.h)).filter((x) => Number.isFinite(x) && x > 0) : [],
+  );
+  return seen.length ? medianOf(seen) : null;
+}
+
+const fit = (shape: number, a: number, b: number) => Math.abs(Math.log(Math.max(a, b) / Math.min(a, b) / shape));
+
+const sizeNote = (c: CaseSize) => `Cases drawn at the case size set: ${c.lengthMm} × ${c.widthMm} × ${c.heightMm} mm (length × width × height, as they sit).`;
+
+/**
+ * Whether the cases sit the way the size was typed: a case's label gives its three sides, not which one stands up, but
+ * the layer photos show the shape of the tops. The size is drawn as typed, so every change shows; when the tops are
+ * clearly another pair of its sides, this says which order to type, or that no side is that shape. Null when it fits.
+ */
+export function orient(shape: number | null, c: CaseSize): string | null {
+  if (!shape) return null;
+  const [a, b, h] = [c.lengthMm, c.widthMm, c.heightMm];
+  if (Math.exp(fit(shape, a, b)) <= AGREE) return null;
+  const seen = `From above, the cases look ${shape.toFixed(1)} times as long as they are wide`;
+  const other = [
+    { top: [a, h], up: b },
+    { top: [b, h], up: a },
+  ].toSorted((x, y) => fit(shape, x.top[0], x.top[1]) - fit(shape, y.top[0], y.top[1]))[0];
+  if (Math.exp(fit(shape, other.top[0], other.top[1])) > AGREE) return `${seen}, but no side of the size set is that shape: check the size.`;
+  const [l, w] = other.top.toSorted((x, y) => y - x);
+  return `${seen}, like their ${l} × ${w} mm side: if they stand on it, enter ${l} × ${w} × ${other.up} mm.`;
+}
+
+/**
+ * An average of many pallets at its real size: its grid of cases, each the case size set as typed. With how the case
+ * tops look in the photos (their shape over the grid), long side to short and across over front to back.
+ */
+function realGrid(h: Hotspots, c: CaseSize): { fp: Footprint; shape: number | null; across: number | null } {
+  const rows = h.layers[0]?.zones.length ?? 1;
+  const cols = h.layers[0]?.zones[0]?.length ?? 1;
+  const each = h.aspect ? (h.aspect * rows) / cols : null;
+  return { fp: { L: (cols * c.lengthMm) / 1000, W: (rows * c.widthMm) / 1000 }, shape: each === null ? null : Math.max(each, 1 / each), across: each };
+}
+
+/**
+ * The pallet drawn at its real size, in metres, from the cases' known size: vision says where each case is and which
+ * way it lies, the size set says how big it is: its length across the front and width front to back, as typed, except
+ * a case lying the other way to most of its layer (turned), which gets them swapped. So each case gives millimetres
+ * per unit of its photo both ways, and
+ * with the photo's shape the layer's real length and depth. With no layer photo, the default pallet.
+ */
+export function realSize(layers: StackModel["layers"], c: CaseSize): Footprint {
+  const lengths: number[] = [];
+  const depths: number[] = [];
+  for (const v of layers) {
+    const g = v && layerGrid(v);
+    if (!v || !g) continue;
+    if (g.clean) {
+      lengths.push(g.cols.n * c.lengthMm);
+      depths.push(g.rows.n * c.widthMm);
+      continue;
+    }
+    const a = v.aspect!;
+    const across = v.cases.map((k, n) => (g.turned[n] ? c.widthMm : c.lengthMm) / (k.w * a));
+    const deep = v.cases.map((k, n) => (g.turned[n] ? c.lengthMm : c.widthMm) / k.h);
+    lengths.push(a * medianOf(across));
+    depths.push(medianOf(deep));
+  }
+  return lengths.length ? { L: medianOf(lengths) / 1000, W: medianOf(depths) / 1000 } : { L: PALLET.length, W: PALLET.width };
+}
+
+/** Which band of a row of centres each falls in: a new band wherever the step is over half a case. */
+function bands(centres: number[], size: number): { n: number; of: number[] } {
+  const order = centres.map((v, k) => [v, k]).toSorted((x, y) => x[0] - y[0]);
+  const of: number[] = Array(centres.length).fill(0);
+  let n = 0;
+  order.forEach(([v, k], m) => {
+    if (m > 0 && v - order[m - 1][0] > size / 2) n++;
+    of[k] = n;
+  });
+  return { n: centres.length ? n + 1 : 0, of };
+}
+
+/**
+ * A measured layer's cases as a grid: which are turned (lying the other way to most of them in the photo), the
+ * column and row each is in, and whether it is a clean grid (every cell one case, none turned).
+ */
+function layerGrid(v: StackView): { turned: boolean[]; cols: ReturnType<typeof bands>; rows: ReturnType<typeof bands>; clean: boolean } | null {
+  if (v.placement !== "measured" || !v.aspect || !v.cases.length || v.cases.some((k) => !(k.w > 0 && k.h > 0))) return null;
+  const a = v.aspect;
+  const most = medianOf(v.cases.map((k) => Math.log((k.w * a) / k.h))) >= 0;
+  const turned = v.cases.map((k) => k.w * a >= k.h !== most);
+  const cols = bands(v.cases.map((k) => k.x + k.w / 2), medianOf(v.cases.map((k) => k.w)));
+  const rows = bands(v.cases.map((k) => k.y + k.h / 2), medianOf(v.cases.map((k) => k.h)));
+  const cells = new Set(v.cases.map((_, k) => `${cols.of[k]},${rows.of[k]}`));
+  const clean = !turned.some(Boolean) && cells.size === v.cases.length && cols.n * rows.n === v.cases.length;
+  return { turned, cols, rows, clean };
+}
+
+/**
+ * Each case of a measured layer at exactly the case size set (length and width the other way when turned): on a clean
+ * grid in its cell, so the rows and columns line up; otherwise centred where the photo found it. Null to draw the
+ * photo's own boxes (no case size, or no positions saved).
+ */
+function placeCases(v: StackView, c: CaseSize | null | undefined, { L, W }: Footprint): { x: number; z: number; sx: number; sz: number }[] | null {
+  const g = c ? layerGrid(v) : null;
+  if (!c || !g) return null;
+  return v.cases.map((k, n) => {
+    const [sx, sz] = g.turned[n] ? [c.widthMm / 1000, c.lengthMm / 1000] : [c.lengthMm / 1000, c.widthMm / 1000];
+    const x = g.clean ? -L / 2 + (g.cols.of[n] + 0.5) * sx : -L / 2 + (k.x + k.w / 2) * L;
+    const z = g.clean ? -W / 2 + (g.rows.of[n] + 0.5) * sz : -W / 2 + (k.y + k.h / 2) * W;
+    return { x, z, sx: shrink(sx), sz: shrink(sz) };
+  });
+}
+
+/** How wide the layer photos' cases look across against front to back, the most of them (their middle); null with none. */
+function topAcross(layers: StackModel["layers"]): number | null {
+  const seen = layers.flatMap((v) => (v?.placement === "measured" && v.aspect ? v.cases.map((k) => (k.w * v.aspect!) / k.h).filter((x) => Number.isFinite(x) && x > 0) : []));
+  return seen.length ? Math.exp(medianOf(seen.map(Math.log))) : null;
+}
+
+/** Shapes nearer square than this don't say which way a case faces. */
+const FACING = 1.15;
+
+/** When the photos show most cases facing the other way to the length and width typed: which way to swap them. */
+function facing(across: number | null, c: CaseSize): string | null {
+  if (!across || Math.max(across, 1 / across) < FACING || Math.max(c.lengthMm, c.widthMm) / Math.min(c.lengthMm, c.widthMm) < FACING) return null;
+  if (across >= 1 === c.lengthMm >= c.widthMm) return null;
+  return `The layer photos show most cases with their ${across >= 1 ? "longer" : "shorter"} side across the front: swap length and width to match.`;
+}
+
+/** One layer's height from the side photos alone (see layerHeight). */
+function sideHeight(model: { layers: StackModel["layers"]; sides: StackModel["sides"] }, { L, W }: Footprint): LayerHeight {
   const n = model.layers.length;
   const top = model.layers.find((v) => v?.placement === "measured");
   const tops = top ? gridOf(top.cases) : null;
@@ -370,12 +521,14 @@ function caseOnSide(face: Face, m: StackCase, layers: number, drawn: readonly Dr
  * (turned, shifted, bulging), with damage splashed where it was seen and gaps glowing along the edges where
  * they were, whichever photo found them. A band per side shows how that side's photo went.
  */
-export function palletScene(model: StackModel): Scene {
+export function palletScene(model: StackModel, caseSize?: CaseSize | null): Scene {
   const base = PALLET.base;
-  // The shape the layers were photographed in (the middle one, if they differ).
-  const fp = footprint(middle(model.layers.flatMap((v) => (v?.placement === "measured" && v.aspect ? [v.aspect] : []))));
+  // At its real size where the cases' size is set; otherwise in the shape the layers were photographed in.
+  const fp = caseSize
+    ? realSize(model.layers, caseSize)
+    : footprint(middle(model.layers.flatMap((v) => (v?.placement === "measured" && v.aspect ? [v.aspect] : []))));
   const { L, W } = fp;
-  const { layerH, note: heightNote } = layerHeight(model, fp);
+  const { layerH, note: heightNote } = layerHeight(model, fp, caseSize);
   const boxes: SceneBox[] = [];
   const patches: ScenePatch[] = [];
   const drawn: Drawn[] = [];
@@ -411,16 +564,15 @@ export function palletScene(model: StackModel): Scene {
       return;
     }
     if (i > 0) boxes.push(sheet(i, fp, layerH));
+    // At exactly the case size where it is set; otherwise each case the size the photo found it.
+    const exact = placeCases(view, caseSize, fp);
     const mine = view.cases.map((c, k): Drawn => {
       const reasons = c.reasons.length ? c.reasons : [c.verdict === null ? "No check could judge this case." : "Nothing found from above."];
       const box: SceneBox = {
         id: `L${i + 1}c${k}`,
-        x: -L / 2 + (c.x + c.w / 2) * L,
+        ...(exact?.[k] ?? { x: -L / 2 + (c.x + c.w / 2) * L, z: -W / 2 + (c.y + c.h / 2) * W, sx: shrink(c.w * L), sz: shrink(c.h * W) }),
         y: y0 + layerH / 2,
-        z: -W / 2 + (c.y + c.h / 2) * W,
-        sx: shrink(c.w * L),
         sy: layerH - GAP,
-        sz: shrink(c.h * W),
         tone: toneOf(c.verdict),
         label: c.label,
         layer: i,
@@ -624,9 +776,12 @@ function foundBy(h: Hotspots, i: number, row: number, col: number): string[] {
  * and gaps glow along the edges where they were, stronger the more pallets had them; a problem of the whole
  * case colours it, further from green the more pallets had one. A band per side shows how its photos went.
  */
-export function hotspotScene(h: Hotspots): Scene {
+export function hotspotScene(h: Hotspots, caseSize?: CaseSize | null): Scene {
   const base = PALLET.base;
-  const fp = footprint(h.aspect);
+  const real = caseSize ? realGrid(h, caseSize) : null;
+  const fp = real?.fp ?? footprint(h.aspect);
+  const layerH = caseSize ? caseSize.heightMm / 1000 : LAYER_H;
+  const heightNote = caseSize ? [sizeNote(caseSize), orient(real!.shape, caseSize) ?? facing(real!.across, caseSize)].filter(Boolean).join(" ") : undefined;
   const { L, W } = fp;
   const boxes: SceneBox[] = [];
   const patches: ScenePatch[] = [];
@@ -637,7 +792,7 @@ export function hotspotScene(h: Hotspots): Scene {
     const rows = layer.zones.length;
     const cols = layer.zones[0].length;
     const word = layer.grid === "none" ? "zone" : "case";
-    if (i > 0) boxes.push(sheet(i, fp));
+    if (i > 0) boxes.push(sheet(i, fp, layerH));
     layer.cases.forEach((row, r) =>
       row.forEach((z, c) => {
         const t = layer.marks[r][c];
@@ -649,10 +804,10 @@ export function hotspotScene(h: Hotspots): Scene {
         const box: SceneBox = {
           id: `L${layer.layer}z${r}-${c}`,
           x: -L / 2 + ((c + 0.5) * L) / cols,
-          y: base + i * LAYER_H + LAYER_H / 2,
+          y: base + i * layerH + layerH / 2,
           z: -W / 2 + ((r + 0.5) * W) / rows,
           sx: shrink(L / cols),
-          sy: LAYER_H - GAP,
+          sy: layerH - GAP,
           sz: shrink(W / rows),
           tone: colour ? zoneTone(colour) : zoneTone({ ...z, problems: 0 }),
           ...(colour ? { strength: colour.problems / colour.checks } : {}),
@@ -684,7 +839,7 @@ export function hotspotScene(h: Hotspots): Scene {
     boxes.push(line);
     patches.push(...seams(line, a, b, g.count.checks ? g.count.problems / g.count.checks : 1, fp));
   }
-  const stackH = n * LAYER_H;
+  const stackH = n * layerH;
   const above = h.layers.reduce((s, l) => ({ checks: s.checks + l.whole.checks, problems: s.problems + l.whole.problems }), { checks: 0, problems: 0 });
   const note = (z: { checks: number; problems: number }) => (z.problems ? `${z.problems} of ${z.checks} flagged` : z.checks ? "No problems" : "Not captured");
   const tags: SceneTag[] = n ? [topTag(note(above), base + stackH, fp, n)] : [];
@@ -699,5 +854,5 @@ export function hotspotScene(h: Hotspots): Scene {
     }
     boxes.push({ id: `band-${face}`, ...onFace(face, 0, 1, fp), y: base * 0.5, sy: base * 0.6, tone: whole.checks ? zoneTone(whole) : "empty", pick });
   }
-  return { boxes, patches, tags, height: base + stackH, layerH: LAYER_H };
+  return { boxes, patches, tags, height: base + stackH, layerH, heightNote };
 }

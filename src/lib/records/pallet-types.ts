@@ -2,13 +2,14 @@
  * Pallets grouped by size (2 x 2 x 2, 2 x 2 x 3, ...: length by width by height, in cases), each with its own
  * problem map and numbers, so a trouble spot of one size isn't blurred by the others and shows up
  * across every saved pallet of that size. The length and width are the ones set on the saved pallet, or
- * read from its photos until they are; the height is its number of layers.
+ * read from its photos until they are; the height is its number of layers. Pallets of one size with different cases
+ * (their case size, where set) are groups of their own, so cases of different sizes are never averaged together.
  */
 import { savedKey, savedPallets, sessionKey, type SavedPallet } from "../checks/pallets";
 import type { FindingCode } from "../results/types";
 import { commonGrid, hotspots, newestPhotos, type Grid, type Hotspots, type NewestPhoto, type StackView, type ZoneCount } from "./stack";
 import { layerZoneName, sideZoneName } from "./stack-scene";
-import type { LineCheck, LinePallet, PalletSize } from "./types";
+import type { CaseSize, LineCheck, LinePallet, PalletSize } from "./types";
 import { FACE_LABEL, FACES } from "./verification";
 
 export interface TroubleSpot {
@@ -20,8 +21,13 @@ export interface TroubleSpot {
 }
 
 export interface PalletType {
-  /** "2x2x3" (length x width x height), or "unknown" for pallets with no length and width set and no photo that shows them. */
+  /**
+   * "2x2x3" (length x width x height, in cases), then "@286x152x222" where its pallets' case size is set (millimetres);
+   * or "unknown" for pallets with no length and width set and no photo that shows them.
+   */
   key: string;
+  /** The pallets' case size, where set: the model is drawn at it. */
+  caseSize: CaseSize | null;
   /** Null only when no height was planned and no layer photographed, or the rest is unknown. */
   layers: number | null;
   grid: Grid | null;
@@ -46,7 +52,10 @@ const DAMAGE: ReadonlySet<FindingCode> = new Set(["damage", "top_bulging"]);
 const WORST_SHOWN = 3;
 
 /** The key of the size group a pallet is in (PalletType.key). */
-export const palletKey = (k: KnownSize | undefined) => (k ? `${k.size.wide}x${k.size.deep}x${k.layers ?? "any"}` : "unknown");
+export const palletKey = (k: KnownSize | undefined) =>
+  k ? `${sizeKey(k)}${k.caseSize ? `@${k.caseSize.lengthMm}x${k.caseSize.widthMm}x${k.caseSize.heightMm}` : ""}` : "unknown";
+/** The pallet size alone (no case size): the heading a size's groups go under. */
+export const sizeKey = (k: Pick<KnownSize, "size" | "layers">) => `${k.size.wide}x${k.size.deep}x${k.layers ?? "any"}`;
 
 function troubleSpots(map: Hotspots): TroubleSpot[] {
   const spots: TroubleSpot[] = [];
@@ -74,6 +83,8 @@ export interface KnownSize {
   layers: number | null;
   /** Where the length and width are from: "set" by the owner, or read from the "photos". */
   from: "set" | "photos";
+  /** The saved pallet's case size, where set. */
+  caseSize: CaseSize | null;
 }
 
 /**
@@ -99,7 +110,9 @@ export function palletSizes(pallets: readonly LinePallet[], checks: readonly Lin
     const size = set ?? (grid && { wide: grid.cols, deep: grid.rows });
     if (!size) continue;
     const layers = g.pallets.find((p) => p.layersPlanned)?.layersPlanned ?? (g.top || null);
-    for (const p of g.pallets) out.set(p.id, { size: p.size ?? size, layers: p.layersPlanned ?? layers, from: set ? "set" : "photos" });
+    // Set on every session of the saved pallet; the newest that has it, in case one missed it.
+    const caseSize = g.pallets.find((p) => p.caseSize)?.caseSize ?? null;
+    for (const p of g.pallets) out.set(p.id, { size: p.size ?? size, layers: p.layersPlanned ?? layers, from: set ? "set" : "photos", caseSize });
   }
   return out;
 }
@@ -150,6 +163,7 @@ export function palletTypes(
       const verdicts = (v: LineCheck["verdict"]) => photos.filter((n) => n.check.verdict === v).length;
       return {
         key,
+        caseSize: known?.caseSize ?? null,
         layers,
         grid,
         map,

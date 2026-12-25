@@ -19,7 +19,7 @@ export function CaseView({ m, sku }: { m: CaseMeasurements; sku: Sku }) {
         role="img"
         aria-label={`Top of the case, ${L.toFixed(0)} by ${W.toFixed(0)} mm, tape ${Math.abs(m.tapeOffsetMm).toFixed(0)} mm off the seam`}
       >
-        <rect x={0} y={0} width={L} height={W} rx={4} className="fill-cardboard stroke-zinc-500" strokeWidth={2} />
+        <rect x={0} y={0} width={L} height={W} className="fill-cardboard stroke-zinc-500" strokeWidth={2} />
         <g transform={`translate(${L / 2} ${seamY + m.tapeOffsetMm}) rotate(${m.tapeAngleDeg})`}>
           <rect x={-L / 2 - 20} y={-TAPE_MM / 2} width={L + 40} height={TAPE_MM} className="fill-amber-700/45" />
         </g>

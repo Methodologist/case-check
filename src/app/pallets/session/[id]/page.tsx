@@ -10,6 +10,7 @@ import { dbSource, isUuid } from "@/lib/records/db-source";
 import { palletKey, palletSizes, palletTypes } from "@/lib/records/pallet-types";
 import type { LineCheck, LinePallet } from "@/lib/records/types";
 import { RESULT_LABEL, verification } from "@/lib/records/verification";
+import { CaseSizeEditor } from "../../case-size-editor";
 import { RecheckButton } from "../../recheck-button";
 import { Counts, plural, SizeCard } from "../../size-card";
 
@@ -53,6 +54,8 @@ async function Session({ params }: { params: PageProps<"/pallets/session/[id]">[
   // The size may be known only from the same saved pallet's other sessions.
   const same = all.filter((p) => savedKey(p) === savedKey(pallets[0]));
   const sizes = palletSizes(same, checks);
+  // Set on every session of the saved pallet; the newest one that has it, in case an older session missed it.
+  const caseSize = same.find((p) => p.caseSize)?.caseSize ?? null;
   const mine = Map.groupBy(checks.filter((c) => pallets.some((p) => p.id === c.palletId)), (c) => c.palletId!);
   const photos = [...mine.values()].flat();
   const { types } = palletTypes(pallets, photos, sizes);
@@ -68,10 +71,11 @@ async function Session({ params }: { params: PageProps<"/pallets/session/[id]">[
           Session started <LocalTime iso={session.startedAt} withDate />, {plural(pallets.length, "pallet")} and {plural(photos.length, "check")} so far.
           The model is the average of its pallets; open one to see it on its own.
         </p>
+        <CaseSizeEditor id={pallets[0].id} name={palletBase(pallets[0].label)} caseSize={caseSize} />
         <RecheckButton photos={photosToRecheck(photos)} />
       </header>
       {types.map((t) => (
-        <SizeCard key={t.key} t={t} title="Pallets">
+        <SizeCard key={t.key} t={t} title="Pallets" caseSize={caseSize}>
           <PalletRows rows={numbered.filter((x) => x.key === t.key)} />
         </SizeCard>
       ))}

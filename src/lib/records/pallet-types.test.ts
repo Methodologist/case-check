@@ -214,22 +214,48 @@ describe("palletSizes", () => {
   it("knows one size per saved pallet, so a session with no usable photo still has it", () => {
     const pallets = [pallet("A", "Cereal-1220-0900"), pallet("B", "Cereal-1220-1000"), pallet("C", "Soup-1220-1100")];
     const sizes = palletSizes(pallets, [check({ palletId: "A", details: layer(3, 2) }), check({ palletId: "B" })]);
-    expect(sizes.get("A")).toEqual({ size: { wide: 3, deep: 2 }, layers: 2, from: "photos" });
-    expect(sizes.get("B")).toEqual({ size: { wide: 3, deep: 2 }, layers: 2, from: "photos" });
+    expect(sizes.get("A")).toEqual({ size: { wide: 3, deep: 2 }, layers: 2, from: "photos", caseSize: null });
+    expect(sizes.get("B")).toEqual({ size: { wide: 3, deep: 2 }, layers: 2, from: "photos", caseSize: null });
     expect(sizes.has("C")).toBe(false);
   });
 
   it("takes the height from the highest layer photographed when none was planned", () => {
     const sizes = palletSizes([pallet("A", "Cereal", { layersPlanned: null })], [check({ layer: 1, details: layer(2, 2) }), check({ layer: 3 })]);
-    expect(sizes.get("A")).toEqual({ size: { wide: 2, deep: 2 }, layers: 3, from: "photos" });
+    expect(sizes.get("A")).toEqual({ size: { wide: 2, deep: 2 }, layers: 3, from: "photos", caseSize: null });
   });
 
   it("puts a size set on one session ahead of the photos of them all", () => {
     const pallets = [pallet("A", "Cereal-1220-0900", { size: { wide: 4, deep: 3 } }), pallet("B", "Cereal-1220-1000")];
     const sizes = palletSizes(pallets, [check({ palletId: "B", details: layer(2, 2) })]);
     expect([...sizes.values()]).toEqual([
-      { size: { wide: 4, deep: 3 }, layers: 2, from: "set" },
-      { size: { wide: 4, deep: 3 }, layers: 2, from: "set" },
+      { size: { wide: 4, deep: 3 }, layers: 2, from: "set", caseSize: null },
+      { size: { wide: 4, deep: 3 }, layers: 2, from: "set", caseSize: null },
     ]);
+  });
+});
+
+describe("case sizes within a pallet size", () => {
+  const cereal = { lengthMm: 300, widthMm: 200, heightMm: 150 };
+  const soup = { lengthMm: 250, widthMm: 250, heightMm: 120 };
+
+  it("gives each case size of one pallet size its own group, drawn at that case size", () => {
+    const pallets = [
+      pallet("A", "Cereal-1220-0900", { caseSize: cereal }),
+      pallet("B", "Cereal-1220-1000"),
+      pallet("C", "Soup-1220-1100", { caseSize: soup }),
+      pallet("D", "Paper-1220-1200"),
+    ];
+    const checks = ["A", "B", "C", "D"].map((id) => check({ palletId: id, details: layer(2, 2) }));
+    const types = palletTypes(pallets, checks);
+    expect(types.map((t) => [t.key, t.pallets]).toSorted()).toEqual([
+      ["2x2x2", 1],
+      ["2x2x2@250x250x120", 1],
+      ["2x2x2@300x200x150", 2],
+    ]);
+    // A session without the case size still has it from its saved pallet's other sessions.
+    expect(palletSizes(pallets, checks).get("B")?.caseSize).toEqual(cereal);
+    const t = types.find((x) => x.key.endsWith("@300x200x150"))!;
+    expect(t.caseSize).toEqual(cereal);
+    expect(hotspotScene(t.map, t.caseSize).layerH).toBeCloseTo(0.15, 6);
   });
 });

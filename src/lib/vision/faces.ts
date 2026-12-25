@@ -63,9 +63,10 @@ const CREASE_SHADE = 6;
 /**
  * Find a case's outer edges and the crease between its faces, on a grey image (the model's input).
  * Uses near-vertical edges only (horizontal gradient at least twice the vertical one), in the
- * middle 60% of the case's rows, where its top and bottom faces can't interfere.
+ * middle 60% of the case's rows, where its top and bottom faces can't interfere. `ignore` leaves pixels
+ * out altogether (a barcode or QR label found on the case: its edges are the label's, not the case's).
  */
-export function splitFaces(gray: Float32Array, width: number, height: number, m: MaskPixels): FaceSplit | null {
+export function splitFaces(gray: Float32Array, width: number, height: number, m: MaskPixels, ignore?: (x: number, y: number) => boolean): FaceSplit | null {
   if (m.w < MIN_FACE_PX || m.h < 12) return null;
   const pad = Math.max(3, Math.round(m.w * 0.04));
   const xa = Math.max(1, m.x0 - pad), xb = Math.min(width - 2, m.x0 + m.w - 1 + pad);
@@ -74,8 +75,10 @@ export function splitFaces(gray: Float32Array, width: number, height: number, m:
   if (cols < 12 || rows < 5) return null;
   const v = new Float32Array(cols * rows); // vertical-edge strength per pixel
   const profile = new Float32Array(cols);
+  const skip = (x: number, y: number) => ignore !== undefined && ignore(x, y);
   for (let y = ya; y <= yb; y++) {
     for (let x = xa; x <= xb; x++) {
+      if (skip(x, y)) continue;
       const p = y * width + x;
       const gx = 3 * (gray[p - width + 1] - gray[p - width - 1]) + 10 * (gray[p + 1] - gray[p - 1]) + 3 * (gray[p + width + 1] - gray[p + width - 1]);
       const gy = 3 * (gray[p + width - 1] - gray[p - width - 1]) + 10 * (gray[p + width] - gray[p - width]) + 3 * (gray[p + width + 1] - gray[p - width + 1]);
@@ -126,15 +129,17 @@ export function splitFaces(gray: Float32Array, width: number, height: number, m:
       const a = Math.max(inLo, from), b = Math.min(inHi, to);
       if (b - a < 1) return null;
       let s = 0, n = 0;
-      for (let y = ya; y <= yb; y++) for (let x = a; x <= b; x++) { s += gray[y * width + x]; n++; }
-      return s / n;
+      for (let y = ya; y <= yb; y++) for (let x = a; x <= b; x++) if (!skip(x, y)) { s += gray[y * width + x]; n++; }
+      return n ? s / n : null;
     };
     const strip = Math.max(3, Math.round((R - L) * 0.06));
     const isPeak = (i: number) =>
       profile[i] > 0 && profile[i] >= profile[Math.max(0, i - 1)] && profile[i] >= profile[Math.min(cols - 1, i + 1)];
     // Mean grey of each column over the same rows, for following the shade across the case.
     const column = new Float32Array(cols);
-    for (let y = ya; y <= yb; y++) for (let i = 0; i < cols; i++) column[i] += gray[y * width + xa + i] / rows;
+    const counted = new Uint16Array(cols);
+    for (let y = ya; y <= yb; y++) for (let i = 0; i < cols; i++) if (!skip(xa + i, y)) { column[i] += gray[y * width + xa + i]; counted[i]++; }
+    for (let i = 0; i < cols; i++) column[i] = counted[i] ? column[i] / counted[i] : column[Math.max(0, i - 1)];
     const col = (i: number) => column[Math.min(cols - 1, Math.max(0, i))];
     /**
      * Whether line K is one edge of a band (a label or printed panel): going away from K on the
@@ -166,12 +171,15 @@ export function splitFaces(gray: Float32Array, width: number, height: number, m:
     const passes = (K: number) => {
       if (!(dip(L, K) < 0.5 * profile[K] && dip(K, R) < 0.5 * profile[K])) return false;
       if (profile[K] < CREASE_CONTRAST * median) return false;
-      let covered = 0;
+      // Rows a label hides don't count either way.
+      let covered = 0, seen = 0;
       for (let r = 0; r < rows; r++) {
+        if (skip(xa + K, ya + r)) continue;
+        seen++;
         const here = Math.max(v[r * cols + K], K > 0 ? v[r * cols + K - 1] : 0, K < cols - 1 ? v[r * cols + K + 1] : 0);
         if (here >= 0.4 * profile[K]) covered++;
       }
-      if (covered / rows < CREASE_COVERAGE) return false;
+      if (!seen || covered / seen < CREASE_COVERAGE) return false;
       const k = xa + K;
       const a = shade(k - 1 - strip, k - 2), b = shade(k + 2, k + 1 + strip);
       if (a === null || b === null || Math.abs(a - b) < CREASE_SHADE) return false;

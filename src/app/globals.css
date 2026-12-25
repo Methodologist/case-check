@@ -21,6 +21,8 @@
   --series-1: #338ced;
   --grid: #303030;
   --axis: #474747;
+  /* The interface accent: corner ticks, the bar under the page you're on, focus rings. Never a data or status colour. */
+  --accent: #3ec8e6;
   --cardboard: #6b5a3c;
   --pallet: #4a3f2e;
 }
@@ -38,16 +40,96 @@
   --color-series-1: var(--series-1);
   --color-grid: var(--grid);
   --color-axis: var(--axis);
+  --color-accent: var(--accent);
   --color-cardboard: var(--cardboard);
   --color-pallet: var(--pallet);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
+/* Square corners everywhere: every radius step is zero. */
+@theme {
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --radius-3xl: 0;
+  --radius-4xl: 0;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* An instrument's type: headings, controls and fields in the monospace face; reading text stays in the sans.
+   In the base layer, so a utility class on an element still wins. */
+@layer base {
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    letter-spacing: -0.015em;
+  }
+  button,
+  select,
+  input,
+  textarea,
+  summary {
+    font-family: var(--font-mono), ui-monospace, monospace;
+  }
+  button,
+  summary {
+    letter-spacing: 0.02em;
+  }
+  html {
+    accent-color: var(--accent);
+    scrollbar-color: #34343a transparent;
+    scrollbar-width: thin;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+/* The top bar: a thin accent line along its foot, brightest in the middle. */
+.topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent) 50%, transparent);
+  opacity: 0.55;
+}
+
+/* A top bar link: small uppercase monospace; the page you're on has the accent bar under it. */
+.nav-link {
+  display: inline-block;
+  padding: 0.4rem 0.65rem;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.6875rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #a1a1aa;
+  transition: color 120ms, background-color 120ms;
+}
+.nav-link:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.05);
+}
+.nav-link[aria-current="page"] {
+  color: #fff;
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 /* The page backdrop: a faint blueprint grid fading out from the top, under a soft blue glow.
@@ -58,30 +140,58 @@ body {
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(60rem 30rem at 15% -10%, rgba(51, 140, 237, 0.16), transparent 70%),
-    radial-gradient(50rem 25rem at 100% 0%, rgba(10, 172, 35, 0.08), transparent 70%);
+    radial-gradient(60rem 30rem at 15% -10%, rgba(62, 200, 230, 0.12), transparent 70%),
+    radial-gradient(50rem 25rem at 100% 0%, rgba(51, 140, 237, 0.1), transparent 70%);
 }
 .backdrop::after {
   content: "";
   position: absolute;
   inset: 0;
+  /* Fine lines every 24 px, stronger ones every 120 px, like engineering paper. */
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-  background-size: 32px 32px;
-  mask-image: linear-gradient(to bottom, black, transparent 70%);
+    linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size:
+    120px 120px,
+    120px 120px,
+    24px 24px,
+    24px 24px;
+  mask-image: linear-gradient(to bottom, black, transparent 75%);
 }
 
-/* A glass panel: the surface colour, slightly see-through over the backdrop, with a hairline ring. */
+/* A panel: the surface colour, slightly see-through over the backdrop, square, with a hairline frame and accent
+   ticks on its four corners (drawn over the frame). */
 .panel {
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  --tick: color-mix(in srgb, var(--accent) 75%, transparent);
+  --t: 10px;
+  background:
+    linear-gradient(var(--tick), var(--tick)) top left / var(--t) 1px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) top left / 1px var(--t) no-repeat,
+    linear-gradient(var(--tick), var(--tick)) top right / var(--t) 1px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) top right / 1px var(--t) no-repeat,
+    linear-gradient(var(--tick), var(--tick)) bottom left / var(--t) 1px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) bottom left / 1px var(--t) no-repeat,
+    linear-gradient(var(--tick), var(--tick)) bottom right / var(--t) 1px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) bottom right / 1px var(--t) no-repeat,
+    color-mix(in srgb, var(--surface) 90%, transparent);
+  background-origin: border-box;
   border: 1px solid var(--hairline);
-  border-radius: 1rem;
+  border-radius: 0;
   backdrop-filter: blur(12px);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
-/* The small uppercase label above a panel's content. */
+/* The small uppercase label above a panel's content, led by a small accent square. */
+.eyebrow::before {
+  content: "";
+  display: inline-block;
+  width: 0.375rem;
+  height: 0.375rem;
+  margin-right: 0.5em;
+  vertical-align: 0.1em;
+  background: var(--accent);
+}
 .eyebrow {
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 0.6875rem;

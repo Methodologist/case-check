@@ -2,21 +2,25 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { CodeList } from "@/components/code-list";
 import { FocusFrame } from "@/components/focus-frame";
 import { LocalTime } from "@/components/local-time";
 import { VerdictBadge, VerdictIcon } from "@/components/verdict";
 import { palletReport } from "@/lib/assistant/tools";
 import { getSignedIn } from "@/lib/backend/server";
 import { withFrom } from "@/lib/back-link";
+import { codesAcross, type CodeSource } from "@/lib/checks/codes";
 import { type Focus, focusOfCheck } from "@/lib/checks/focus";
-import { FLOW_LABEL, sessionKey, sessionsOf } from "@/lib/checks/pallets";
+import { FLOW_LABEL, palletBase, sessionKey, sessionsOf } from "@/lib/checks/pallets";
 import { photosToRecheck } from "@/lib/checks/recheck";
 import { dbSource, isUuid } from "@/lib/records/db-source";
 import { buildStack } from "@/lib/records/stack";
 import { palletScene } from "@/lib/records/stack-scene";
 import { FACE_LABEL, RESULT_LABEL, verification, type Verification } from "@/lib/records/verification";
 import { Stack3D } from "@/components/stack-3d";
+import { CaseSizeEditor } from "../case-size-editor";
 import { RecheckButton } from "../recheck-button";
+import { RecheckMark } from "../recheck-mark";
 import { PalletActions } from "./pallet-actions";
 
 export const metadata: Metadata = { title: "Pallet" };
@@ -54,7 +58,7 @@ async function PalletMap({ params }: { params: PageProps<"/pallets/[id]">["param
   const [report, checks, all] = await Promise.all([palletReport(source, id), source.listChecks({ palletId: id }), source.listPallets()]);
   if (!report) notFound();
   const verify = verification(report.pallet, checks);
-  const scene = palletScene(buildStack(report.pallet, checks));
+  const scene = palletScene(buildStack(report.pallet, checks), report.pallet.caseSize);
   const { pallet, summary, otherChecks } = report;
   // Layers in the order they are photographed: bottom up as a pallet is built, top down as it is broken down.
   const layers = pallet.flow === "breakdown" ? report.layers.toReversed() : report.layers;
@@ -65,6 +69,7 @@ async function PalletMap({ params }: { params: PageProps<"/pallets/[id]">["param
   const before = otherChecks.filter((c) => (pallet.flow === "breakdown" ? c.kind === "pallet" : c.kind === "case"));
   const after = otherChecks.filter((c) => !before.includes(c));
   const frames: Frames = new Map(checks.map((c) => [c.id, focusOfCheck(c.details, c.findings)]));
+  const labels = codesAcross(checks.filter((c) => c.hasPhoto), photoName);
 
   return (
     <>
@@ -111,7 +116,7 @@ async function PalletMap({ params }: { params: PageProps<"/pallets/[id]">["param
           </a>
         </p>
         <PalletActions id={pallet.id} label={pallet.label} archived={!!pallet.archivedAt} checks={summary.total} />
-        <RecheckButton photos={photosToRecheck(checks)} />
+        <RecheckButton photos={photosToRecheck(checks, verify.steps.map((s) => s.checkId))} />
       </header>
 
       <VerificationPanel v={verify} from={`/pallets/${pallet.id}`} />
@@ -121,6 +126,7 @@ async function PalletMap({ params }: { params: PageProps<"/pallets/[id]">["param
           <h2 id="stack-3d" className="text-xl font-semibold tracking-tight">
             The pallet in 3D
           </h2>
+          <CaseSizeEditor id={pallet.id} name={palletBase(pallet.label)} caseSize={pallet.caseSize ?? null} />
           <Stack3D
             scene={scene}
             label={`3D view of ${pallet.label}: ${verify.done} of ${verify.total} steps photographed. The details are listed below the view.`}
@@ -169,8 +175,28 @@ async function PalletMap({ params }: { params: PageProps<"/pallets/[id]">["param
       )}
 
       {after.length > 0 && <Stage title={after[0].stage} rows={after} frames={frames} from={`/pallets/${pallet.id}`} />}
+
+      {summary.total > 0 && (
+        <CodeList
+          title="Barcodes and QR codes on this pallet"
+          codes={labels.read ? labels.codes : null}
+          unread={labels.failed}
+          note={
+            labels.notRead
+              ? `${labels.notRead} photo${labels.notRead === 1 ? " was" : "s were"} saved before codes were read: Re-check reads them.`
+              : null
+          }
+        />
+      )}
     </>
   );
+}
+
+/** Which photo a case was in, for naming it outside layer photos: "Front 3", "Case photo 1". */
+function photoName(c: CodeSource): string {
+  const side = c.details.side;
+  if (c.kind === "pallet" && typeof side === "string" && side in FACE_LABEL) return FACE_LABEL[side as keyof typeof FACE_LABEL];
+  return c.kind === "case" ? "Case photo" : "Photo";
 }
 
 function Stage({ title, rows, frames, from }: { title: string; rows: Row[]; frames: Frames; from: string }) {
@@ -190,7 +216,7 @@ function CheckGrid({ rows, frames, from, column = false }: { rows: Row[]; frames
         <li key={r.id}>
           <Link href={withFrom(`/checks/${r.id}`, from)} className="panel flex h-full flex-col gap-2 p-3 transition hover:border-white/25">
             {r.picture && (
-              <FocusFrame focus={frames.get(r.id) ?? null} square className="rounded-md bg-zinc-100 dark:bg-zinc-900">
+              <FocusFrame focus={frames.get(r.id) ?? null} square className="bg-zinc-100 dark:bg-zinc-900">
                 {(cls) => (
                   // A private photo served by our own route: next/image can't fetch it with the session.
                   // eslint-disable-next-line @next/next/no-img-element
@@ -241,20 +267,24 @@ function VerificationPanel({ v, from }: { v: Verification; from: string }) {
         </p>
       </div>
       <ol className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-        {v.steps.map((s, i) => (
-          <li key={i} className="flex items-center gap-2">
-            {s.verdict ? <VerdictIcon verdict={s.verdict} /> : <span aria-hidden className="inline-block size-3.5 rounded-full border border-zinc-500" />}
-            {s.checkId ? (
+        {v.steps.map((s, i) =>
+          s.checkId ? (
+            // A green border while Re-check is checking this step's photo.
+            <RecheckMark key={i} checkId={s.checkId}>
+              {s.verdict ? <VerdictIcon verdict={s.verdict} /> : <span aria-hidden className="inline-block size-3.5 border border-zinc-500" />}
               <Link href={withFrom(`/checks/${s.checkId}`, from)} className="underline-offset-2 hover:underline">
                 {i + 1}. {s.label}
               </Link>
-            ) : (
+            </RecheckMark>
+          ) : (
+            <li key={i} className="-mx-1.5 flex items-center gap-2 border-2 border-transparent px-1.5 py-0.5">
+              {s.verdict ? <VerdictIcon verdict={s.verdict} /> : <span aria-hidden className="inline-block size-3.5 border border-zinc-500" />}
               <span className="text-zinc-500">
                 {i + 1}. {s.label} <span className="sr-only">(not photographed yet)</span>
               </span>
-            )}
-          </li>
-        ))}
+            </li>
+          ),
+        )}
       </ol>
       {!v.complete && (
         <p className="text-sm text-zinc-400">

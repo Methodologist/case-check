@@ -14,7 +14,7 @@ export function VerdictBadge({ verdict, size = "md" }: { verdict: Verdict; size?
   const box = size === "sm" ? "size-4 text-[10px]" : "size-5 text-xs";
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium">
-      <span aria-hidden className={`inline-flex ${box} items-center justify-center rounded-full font-bold ${s.dot}`}>
+      <span aria-hidden className={`inline-flex ${box} items-center justify-center font-bold ${s.dot}`}>
         {s.icon}
       </span>
       {s.label}
@@ -31,12 +31,12 @@ export function CheckBadge({ name, verdict, title }: { name: string; verdict: Ve
   return (
     <span
       title={title}
-      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-300 px-2.5 py-0.5 text-xs font-medium dark:border-zinc-700"
+      className="inline-flex items-center gap-1.5 whitespace-nowrap border border-zinc-300 px-2.5 py-0.5 text-xs font-medium dark:border-zinc-700"
     >
       <span className="text-zinc-600 dark:text-zinc-400">{name}</span>
       <span
         aria-hidden
-        className={`inline-flex size-4 items-center justify-center rounded-full text-[10px] font-bold ${s ? s.dot : "bg-zinc-400 text-white dark:bg-zinc-600"}`}
+        className={`inline-flex size-4 items-center justify-center text-[10px] font-bold ${s ? s.dot : "bg-zinc-400 text-white dark:bg-zinc-600"}`}
       >
         {s ? s.icon : "–"}
       </span>
@@ -50,7 +50,7 @@ export function VerdictIcon({ verdict }: { verdict: Verdict }) {
   const s = STYLE[verdict];
   return (
     <span className="inline-flex shrink-0 self-center">
-      <span aria-hidden className={`inline-flex size-3.5 items-center justify-center rounded-full text-[9px] font-bold ${s.dot}`}>
+      <span aria-hidden className={`inline-flex size-3.5 items-center justify-center text-[9px] font-bold ${s.dot}`}>
         {s.icon}
       </span>
       <span className="sr-only">{s.label}:</span>

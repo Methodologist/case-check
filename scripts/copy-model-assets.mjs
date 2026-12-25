@@ -1,5 +1,5 @@
 // Copies what the in-browser checks need into public/ (all git-ignored):
-//   the ONNX Runtime WebAssembly engine and OpenCV.js (markers, sharpness), from node_modules;
+//   the ONNX Runtime WebAssembly engine, OpenCV.js (markers, sharpness) and the zxing-wasm reader (barcodes, QR codes), from node_modules;
 //   the trained models, from data/models/ (made by training/train_cartons.py and train_damage.py; not in git).
 // Runs before `npm run dev` and `npm run build`. A missing model is a warning, not an error: the
 // site still builds, and the camera page says the model isn't available.
@@ -13,6 +13,7 @@ const DAMAGE_MODEL = "damage-mobilenet-v3-large-v4";
 const files = [
   { from: "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", to: "public/ort/ort-wasm-simd-threaded.wasm", required: true },
   { from: "node_modules/@techstark/opencv-js/dist/opencv.js", to: "public/opencv/opencv.js", required: true },
+  { from: "node_modules/zxing-wasm/dist/reader/zxing_reader.wasm", to: "public/zxing/zxing_reader.wasm", required: true },
   { from: "data/models/carton-seg-v1.onnx", to: "public/models/carton-seg-v1.onnx", required: false },
   { from: "data/models/carton-seg-v1.json", to: "public/models/carton-seg-v1.json", required: false },
   { from: `data/models/${DAMAGE_MODEL}.onnx`, to: `public/models/${DAMAGE_MODEL}.onnx`, required: false },

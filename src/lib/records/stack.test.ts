@@ -383,3 +383,123 @@ describe("layerHeight", () => {
     expect(scene.heightNote).toMatch(/standard guess: no side photo/);
   });
 });
+
+describe("case size set by the owner", () => {
+  // Standing on edge as in the photos: 152 mm across the front, 286 deep, 222 tall.
+  const layers = [1, 2, 3].map((layer) => check({ layer, details: { layout: block(3, 3, 152, 286) } }));
+  const caseSize = { lengthMm: 152, widthMm: 286, heightMm: 222 };
+
+  it("draws the cases in their real proportions, and catches a side photo taken from above", () => {
+    // One "side" photo taken from above: nothing to compare it with, but the case size decides, and shows it wrong.
+    const fromAbove = [check({ kind: "pallet", layer: null, details: { side: "front", layout: block(3, 3, 286, 152) } })];
+    const scene = palletScene(buildStack({ layersPlanned: 3 }, [...layers, ...fromAbove]), caseSize);
+    const across = scene.boxes.find((b) => b.id === "pallet")!.sx / 3;
+    expect(scene.layerH / across).toBeCloseTo(222 / 152, 3);
+    expect(scene.heightNote).toBe(
+      "Cases drawn at the case size set: 152 × 286 × 222 mm (length × width × height, as they sit). The side photos measure the cases 0.4 times as tall as that: check the height.",
+    );
+    const alone = palletScene(buildStack({ layersPlanned: 3 }, layers), caseSize);
+    expect(alone.heightNote).toBe("Cases drawn at the case size set: 152 × 286 × 222 mm (length × width × height, as they sit).");
+  });
+
+  it("draws the pallet at its real size, in metres", () => {
+    const scene = palletScene(buildStack({ layersPlanned: 3 }, layers), caseSize);
+    const wood = scene.boxes.find((b) => b.id === "pallet")!;
+    expect(wood.sx).toBeCloseTo(3 * 0.152, 3);
+    expect(wood.sz).toBeCloseTo(3 * 0.286, 3);
+    expect(scene.layerH).toBeCloseTo(0.222, 6);
+    expect(scene.height).toBeCloseTo(0.14 + 3 * 0.222, 6);
+  });
+
+  it("changes only the side that was changed: a wider case is wider, not shorter", () => {
+    const size = (c: typeof caseSize) => {
+      const scene = palletScene(buildStack({ layersPlanned: 3 }, layers), c);
+      const box = scene.boxes.find((b) => b.id === "L1c0")!;
+      return { across: box.sx, deep: box.sz, high: box.sy };
+    };
+    const before = size(caseSize);
+    const wider = size({ ...caseSize, widthMm: 320 });
+    expect(wider.high).toBeCloseTo(before.high, 6);
+    expect(wider.across).toBeCloseTo(before.across, 6);
+    expect(wider.deep).toBeGreaterThan(before.deep + 0.03);
+    const longer = size({ ...caseSize, lengthMm: 200 });
+    expect(longer.high).toBeCloseTo(before.high, 6);
+    expect(longer.across).toBeGreaterThan(before.across + 0.04);
+    expect(size({ ...caseSize, heightMm: 300 }).high).toBeGreaterThan(before.high + 0.07);
+  });
+
+  it("puts the length across the front and the width front to back, as typed: swapping them swaps the drawing", () => {
+    const box = (c: typeof caseSize) => palletScene(buildStack({ layersPlanned: 3 }, layers), c).boxes.find((b) => b.id === "L1c0")!;
+    const swapped = { ...caseSize, lengthMm: 286, widthMm: 152 };
+    expect(box(swapped).sx).toBeCloseTo(box(caseSize).sz, 6);
+    expect(box(swapped).sz).toBeCloseTo(box(caseSize).sx, 6);
+    expect(palletScene(buildStack({ layersPlanned: 3 }, layers), swapped).heightNote).toMatch(/most cases with their shorter side across the front: swap length and width to match/);
+    expect(palletScene(buildStack({ layersPlanned: 3 }, layers), caseSize).heightNote).not.toMatch(/swap/);
+  });
+
+  it("draws every case at exactly the size set, in line, however uneven their outlines in the photo", () => {
+    // Far rows look smaller and outlines vary: a few percent either way.
+    const uneven = block(3, 3, 152, 286);
+    uneven.cases = uneven.cases.map((k, n) => ({ ...k, w: k.w * [0.93, 1, 1.05][n % 3], h: k.h * [0.9, 1, 1.06][Math.floor(n / 3)] }));
+    const scene = palletScene(buildStack({ layersPlanned: 1 }, [check({ layer: 1, details: { layout: uneven } })]), caseSize);
+    const cases = scene.boxes.filter((b) => /^L1c\d$/.test(b.id));
+    expect(cases).toHaveLength(9);
+    for (const b of cases) {
+      expect(b.sx).toBeCloseTo(0.152 - 0.014, 6);
+      expect(b.sz).toBeCloseTo(0.286 - 0.014, 6);
+    }
+    // In three columns and three rows, exactly a case apart.
+    expect([...new Set(cases.map((b) => b.x.toFixed(4)))].map((v) => Number(v) + 0).toSorted((a, b) => a - b)).toEqual([-0.152, 0, 0.152]);
+    expect([...new Set(cases.map((b) => b.z.toFixed(4)))].map((v) => Number(v) + 0).toSorted((a, b) => a - b)).toEqual([-0.286, 0, 0.286]);
+  });
+
+  it("gives a case turned against the rest of its layer the length and width the other way", () => {
+    const turnedOne = block(3, 3, 152, 286);
+    const k = turnedOne.cases[4];
+    turnedOne.cases[4] = { ...k, x: k.x - (k.h - k.w) / 2, y: k.y + (k.h - k.w) / 2, w: k.h, h: k.w };
+    const scene = palletScene(buildStack({ layersPlanned: 1 }, [check({ layer: 1, details: { layout: turnedOne } })]), caseSize);
+    const [a, b] = [scene.boxes.find((x) => x.id === "L1c0")!, scene.boxes.find((x) => x.id === "L1c4")!];
+    expect(b.sx).toBeCloseTo(a.sz, 2);
+    expect(b.sz).toBeCloseTo(a.sx, 2);
+  });
+
+  it("draws the size as typed, and says which order fits when the photos show the cases standing another way", () => {
+    // As on the label, 285.75 x 222.25 x 152.4 mm: but the photos show the 286 x 152 side on top.
+    const label = palletScene(buildStack({ layersPlanned: 3 }, layers), { lengthMm: 286, widthMm: 222, heightMm: 152 });
+    expect(label.layerH).toBeCloseTo(0.152, 6);
+    expect(label.heightNote).toBe(
+      "Cases drawn at the case size set: 286 × 222 × 152 mm (length × width × height, as they sit). From above, the cases look 1.9 times as long as they are wide, like their 286 × 152 mm side: if they stand on it, enter 286 × 152 × 222 mm.",
+    );
+  });
+
+  it("has nothing to add when the size fits the photos, and draws it as typed with no layer photo", () => {
+    expect(palletScene(buildStack({ layersPlanned: 3 }, layers), caseSize).heightNote).not.toMatch(/From above/);
+    expect(palletScene(buildStack({ layersPlanned: 2 }, []), { lengthMm: 286, widthMm: 222, heightMm: 152 }).layerH).toBeCloseTo(0.152, 6);
+  });
+
+  it("draws an average of many pallets at the case size too", () => {
+    const mine = [1, 2].map((layer) => check({ palletId: "A", layer, details: { layout: block(3, 3, 152, 286) } }));
+    const h = hotspots([pallet("A")], mine);
+    const scene = hotspotScene(h, caseSize);
+    expect(scene.layerH).toBeCloseTo(0.222, 6);
+    const wood = scene.boxes.find((b) => b.id === "pallet")!;
+    expect([wood.sx, wood.sz].map((v) => Math.round(v * 1000))).toEqual([456, 858]);
+    expect(scene.heightNote).toMatch(/^Cases drawn at the case size set: 152 × 286 × 222 mm/);
+    expect(hotspotScene(h).layerH).toBe(LAYER_H);
+  });
+
+  it("says so when no side of the size set is the shape the photos show", () => {
+    const scene = palletScene(buildStack({ layersPlanned: 3 }, layers), { lengthMm: 300, widthMm: 300, heightMm: 300 });
+    expect(scene.heightNote).toMatch(/look 1\.9 times as long as they are wide, but no side of the size set is that shape: check the size/);
+  });
+
+  it("says so when good side photos measure another height", () => {
+    const sides = [check({ kind: "pallet", layer: null, details: { side: "front", layout: block(3, 3, 152, 222) } })];
+    const scene = palletScene(buildStack({ layersPlanned: 3 }, [...layers, ...sides]), { ...caseSize, heightMm: 400 });
+    expect(scene.heightNote).toMatch(/side photos measure the cases 0\.6 times as tall as that: check the height/);
+  });
+
+  it("draws the default pallet in millimetres when no layer photo saved its cases", () => {
+    expect(palletScene(buildStack({ layersPlanned: 2 }, []), caseSize).layerH).toBeCloseTo(0.222, 6);
+  });
+});

@@ -15,9 +15,9 @@ import {
   tagNameProblem,
 } from "@/lib/plc/profile";
 
-const field = "rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
-const button = "rounded-md border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700";
-const primary = "rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50";
+const field = "border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
+const button = "border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700";
+const primary = "bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50";
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...init, headers: { "content-type": "application/json" } });
@@ -162,7 +162,7 @@ function Editor({
   const num = (s: string) => (s.trim() === "" ? Number.NaN : Number(s));
   return (
     <form
-      className="flex flex-col gap-4 rounded-md border border-hairline p-4 text-sm"
+      className="flex flex-col gap-4 border border-hairline p-4 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
         onSave();

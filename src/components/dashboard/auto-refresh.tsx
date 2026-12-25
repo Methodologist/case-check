@@ -31,11 +31,11 @@ export function AutoRefresh({ everyMs = 15_000, renderedAt }: { everyMs?: number
     <button
       type="button"
       onClick={() => setPaused((p) => !p)}
-      className="flex items-center gap-2 rounded-full border border-hairline bg-surface/60 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/5"
+      className="flex items-center gap-2 border border-hairline bg-surface/60 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/5"
       aria-pressed={paused}
       title={paused ? "Resume live updates" : "Pause live updates"}
     >
-      <span aria-hidden className={`size-2 rounded-full ${paused ? "bg-zinc-500" : "live-dot bg-good"}`} />
+      <span aria-hidden className={`size-2 ${paused ? "bg-zinc-500" : "live-dot bg-good"}`} />
       <span className="font-medium">{paused ? "Paused" : pending ? "Updating…" : "Live"}</span>
       <span className="text-muted tabular-nums" suppressHydrationWarning>
         updated {time}

@@ -5,9 +5,10 @@ import { INPUT_SIZE } from "@/lib/vision/carton-seg";
 import { heatAt } from "@/lib/vision/damage";
 import { LIMITS, overLimit } from "@/lib/results/judge";
 import type { Verdict } from "@/lib/results/types";
-import { caseRect } from "@/lib/vision/layer";
-import { fitOutline, insetPolygon } from "@/lib/vision/outline-fit";
+import { caseCorners } from "@/lib/vision/case-shape";
+import { insetPolygon } from "@/lib/vision/outline-fit";
 import { IGNORED_TEXT } from "@/lib/vision/stack-grid";
+import { casesWithoutCode, clearestCorner, codeLetter, codesHeadline, formatLabel, groupCodes, quadBox, type Quad, type SeenCode, type UnreadCode } from "@/lib/checks/codes";
 import type { PhotoCheck } from "./photo-check";
 import { caseName } from "./case-name";
 
@@ -46,7 +47,7 @@ export function CartonOverlay({
   onDrawn,
   showHeat = true,
   plain = false,
-  className = "h-auto w-full rounded-md bg-zinc-100 dark:bg-zinc-900",
+  className = "h-auto w-full bg-zinc-100 dark:bg-zinc-900",
 }: {
   url: string;
   check: PhotoCheck;
@@ -68,7 +69,7 @@ export function CartonOverlay({
   useEffect(() => {
     onDrawnRef.current = onDrawn;
   });
-  const { result, markers, measurement, orientation, ignored, damage, names } = check;
+  const { result, markers, measurement, orientation, ignored, damage, names, codes, codesUnread } = check;
 
   useEffect(() => {
     const img = new Image();
@@ -84,47 +85,71 @@ export function CartonOverlay({
       canvas.height = Math.round(result.height * d);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-      // All masks on one small image at the model's mask resolution, then stretched over the photo.
+      const poly = (pts: readonly { x: number; y: number }[]) => {
+        ctx.beginPath();
+        pts.forEach((p, i) => (i ? ctx.lineTo(p.x * d, p.y * d) : ctx.moveTo(p.x * d, p.y * d)));
+        ctx.closePath();
+      };
+
+      // Each case's mask, at the model's coarse mask resolution, stretched over the photo. The mask
+      // spills past the case where the model's shape is rough (onto the floor, a shadow), and the
+      // stretching blurs it further, so each case's shading is trimmed to its whole fitted outline
+      // (front and side faces both; the marked outline of a side photo is the front only).
       const { width: mw, height: mh } = result.maskSize;
-      const masks = new ImageData(mw, mh);
+      const shade = new ImageData(mw, mh);
+      const small = new OffscreenCanvas(mw, mh);
+      const sctx = small.getContext("2d");
+      // The mask grid covers the 640x640 letterboxed input; map that square back onto the photo.
+      const { scale, padX, padY } = result.letterbox;
+      ctx.imageSmoothingEnabled = true;
+      const edges = result.cartons.map(caseCorners);
+      /** Fills `shade` for case `i` (false: nothing to draw), then draws it trimmed to the case. */
+      const paint = (i: number, fill: (x: number, y: number, p: number) => boolean) => {
+        shade.data.fill(0);
+        let any = false;
+        for (let y = 0; y < mh; y++) for (let x = 0; x < mw; x++) any = fill(x, y, y * mw + x) || any;
+        if (!any || !sctx) return;
+        sctx.putImageData(shade, 0, 0);
+        ctx.save();
+        if (edges[i]) {
+          poly(edges[i]!);
+          ctx.clip();
+        }
+        ctx.drawImage(small, (-padX / scale) * d, (-padY / scale) * d, (INPUT_SIZE / scale) * d, (INPUT_SIZE / scale) * d);
+        ctx.restore();
+      };
+
       // With an orientation check, each case is shaded by its verdict; otherwise by its number.
       const markOf = new Map(orientation?.marks.map((m) => [m.index, m]));
       const colourOf = (i: number) =>
         orientation ? (markOf.has(i) ? VERDICT_RGB[markOf.get(i)!.verdict] : UNCHECKED) : plain ? UNCHECKED : COLOURS[i % COLOURS.length];
       result.cartons.forEach((c, i) => {
         const [r, g, b] = colourOf(i);
-        c.mask.forEach((on, p) => {
-          if (on) masks.data.set([r, g, b, 110], p * 4);
+        paint(i, (_x, _y, p) => {
+          if (!c.mask[p]) return false;
+          shade.data.set([r, g, b, 110], p * 4);
+          return true;
         });
       });
-      const small = new OffscreenCanvas(mw, mh);
-      small.getContext("2d")?.putImageData(masks, 0, 0);
-      // The mask grid covers the 640x640 letterboxed input; map that square back onto the photo.
-      const { scale, padX, padY } = result.letterbox;
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(small, (-padX / scale) * d, (-padY / scale) * d, (INPUT_SIZE / scale) * d, (INPUT_SIZE / scale) * d);
 
       // Damage: where the model sees it, on the cases it flagged only, inside each case's own mask.
       // Areas below the review level stay clear; the case's strongest areas are the most opaque.
-      const heat = new ImageData(mw, mh);
       const review = LIMITS.damageScore.review;
       result.cartons.forEach((c, i) => {
         const v = damage?.cases[i];
         if (!showHeat || !c.damage || !v || v === "pass") return;
         const [r, g, b] = VERDICT_RGB[v];
-        for (let y = 0; y < mh; y++) {
-          for (let x = 0; x < mw; x++) {
-            const p = y * mw + x;
-            if (!c.mask[p]) continue;
-            const ix = ((x + 0.5) * INPUT_SIZE) / mw;
-            const iy = ((y + 0.5) * INPUT_SIZE) / mh;
-            const a = heatAt(c.damage, { x: (ix - padX) / scale, y: (iy - padY) / scale }, review);
-            if (a > 0) heat.data.set([r, g, b, Math.round(25 + a * a * 205)], p * 4);
-          }
-        }
+        const dmg = c.damage;
+        paint(i, (x, y, p) => {
+          if (!c.mask[p]) return false;
+          const ix = ((x + 0.5) * INPUT_SIZE) / mw;
+          const iy = ((y + 0.5) * INPUT_SIZE) / mh;
+          const a = heatAt(dmg, { x: (ix - padX) / scale, y: (iy - padY) / scale }, review);
+          if (a <= 0) return false;
+          shade.data.set([r, g, b, Math.round(25 + a * a * 205)], p * 4);
+          return true;
+        });
       });
-      small.getContext("2d")?.putImageData(heat, 0, 0);
-      ctx.drawImage(small, (-padX / scale) * d, (-padY / scale) * d, (INPUT_SIZE / scale) * d, (INPUT_SIZE / scale) * d);
 
       const line = Math.max(2, Math.round(canvas.width / 400));
       const fontPx = line * 10;
@@ -142,12 +167,6 @@ export function CartonOverlay({
         ctx.fillStyle = fg;
         ctx.fillText(text, left + pad, top + pad);
         return { left, top, right: left + w, bottom: top + h };
-      };
-
-      const poly = (pts: readonly { x: number; y: number }[]) => {
-        ctx.beginPath();
-        pts.forEach((p, i) => (i ? ctx.lineTo(p.x * d, p.y * d) : ctx.moveTo(p.x * d, p.y * d)));
-        ctx.closePath();
       };
 
       // Planned slots (layer checks): dashed white where each case should be; empty ones in red.
@@ -212,7 +231,8 @@ export function CartonOverlay({
         const x0 = Math.min(g.x0, g.x1) * d, x1 = Math.max(g.x0, g.x1, g.x0 + 1) * d;
         const y0 = g.y0 * d, y1 = g.y1 * d;
         poly(g.corners ?? [{ x: g.x0, y: g.y0 }, { x: Math.max(g.x1, g.x0 + 1), y: g.y0 }, { x: Math.max(g.x1, g.x0 + 1), y: g.y1 }, { x: g.x0, y: g.y1 }]);
-        ctx.fillStyle = `rgb(${r} ${gr} ${b} / 0.55)`;
+        // See-through enough that the seam under it stays visible.
+        ctx.fillStyle = `rgb(${r} ${gr} ${b} / 0.3)`;
         ctx.fill();
         ctx.strokeStyle = "#000";
         ctx.lineWidth = line;
@@ -225,10 +245,7 @@ export function CartonOverlay({
         if (orientation) return; // the rectangles above replace the plain boxes
         const [r, g, b] = plain ? UNCHECKED : COLOURS[i % COLOURS.length];
         const [x1, y1] = c.box.map((v) => v * d);
-        const rect = caseRect(c);
-        const corners = rect
-          ? fitOutline(c.outline.points, rect)
-          : [{ x: c.box[0], y: c.box[1] }, { x: c.box[2], y: c.box[1] }, { x: c.box[2], y: c.box[3] }, { x: c.box[0], y: c.box[3] }];
+        const corners = edges[i] ?? [{ x: c.box[0], y: c.box[1] }, { x: c.box[2], y: c.box[1] }, { x: c.box[2], y: c.box[3] }, { x: c.box[0], y: c.box[3] }];
         ctx.strokeStyle = `rgb(${r} ${g} ${b})`;
         ctx.lineWidth = line;
         poly(inside(corners, line));
@@ -299,25 +316,161 @@ export function CartonOverlay({
         const c = measurement.rect.center;
         tag(`${Math.round(measurement.lengthMm)} × ${Math.round(measurement.widthMm)} mm`, c.x * d - fontPx * 3, c.y * d, "#fff", "#000");
       }
+
+      if (codes) drawCodes(ctx, { codes, unread: codesUnread ?? [], result, names, d, line, fontPx, tag, poly });
       onDrawnRef.current?.(canvas);
     };
     img.src = url;
     return () => {
       cancelled = true;
     };
-  }, [url, result, markers, measurement, orientation, ignored, damage, names, showHeat, plain]);
+  }, [url, result, markers, measurement, orientation, ignored, damage, names, codes, codesUnread, showHeat, plain]);
 
   const n = result.cartons.length;
   const size = measurement ? `, measured ${Math.round(measurement.lengthMm)} by ${Math.round(measurement.widthMm)} mm` : "";
   const placed = orientation ? `. ${orientation.summary}` : "";
   const damaged = damage ? `. ${damage.summary}` : "";
   const left = ignored.length ? `. ${ignored.length} outline${ignored.length === 1 ? "" : "s"} ignored as not part of the load` : "";
+  const coded = codes?.length || codesUnread?.length ? `. ${codesHeadline(groupCodes(codes ?? []))}${codesUnread?.length ? ` ${codesUnread.length} more seen but not readable` : ""}` : "";
   return (
     <canvas
       ref={canvasRef}
       role="img"
-      aria-label={`${label}: ${n === 0 ? "no cases found" : `${n} case${n === 1 ? "" : "s"} outlined`}${size}${placed}${damaged}${left}`}
+      aria-label={`${label}: ${n === 0 ? "no cases found" : `${n} case${n === 1 ? "" : "s"} outlined`}${size}${placed}${damaged}${left}${coded}`}
       className={className}
     />
   );
+}
+
+type TagFn = (text: string, x: number, y: number, bg: string, fg: string) => { left: number; top: number; right: number; bottom: number };
+
+/** Codes read are outlined green (amber tag when the code differs from the rest); seen but unreadable, yellow. */
+const CODE_READ = "rgb(34 197 94)";
+const CODE_ODD = "rgb(245 158 11)";
+const CODE_UNREAD = "rgb(250 204 21)";
+
+/** A long code shortened for the picture: its start and its end, where codes usually differ. */
+const shortCode = (t: string) => (t.length > 30 ? `${t.slice(0, 13)}…${t.slice(-13)}` : t);
+const listCases = (cases: readonly string[]) => (cases.length > 6 ? `${cases.slice(0, 6).join(", ")} +${cases.length - 6}` : cases.join(", "));
+
+/**
+ * The barcodes and QR codes on the picture: each code read outlined in green with its letter (the list's
+ * row), a code that differs from the most common one tagged amber with ≠; a label OpenCV's finder saw but
+ * nothing could read, outlined yellow; a case with no code where others have one, framed in dashed yellow.
+ * Then the list, in the corner that hides the fewest cases. Shapes and tags say it too, not colour alone.
+ */
+function drawCodes(
+  ctx: CanvasRenderingContext2D,
+  {
+    codes,
+    unread,
+    result,
+    names,
+    d,
+    line,
+    fontPx,
+    tag,
+    poly,
+  }: {
+    codes: SeenCode[];
+    unread: UnreadCode[];
+    result: PhotoCheck["result"];
+    names: PhotoCheck["names"];
+    d: number;
+    line: number;
+    fontPx: number;
+    tag: TagFn;
+    poly: (pts: readonly { x: number; y: number }[]) => void;
+  },
+) {
+  const groups = groupCodes(codes);
+  const differ = groups.length > 1;
+  const letter = new Map(groups.map((g, i) => [g.text, codeLetter(i)]));
+  const odd = (text: string) => differ && groups[0].text !== text;
+  const px = (q: Quad) => q.map(([x, y]) => ({ x: x * result.width, y: y * result.height }));
+  const above = (q: Quad) => {
+    const [x0, y0] = quadBox(q);
+    return [x0 * result.width * d, y0 * result.height * d - fontPx - line * 5] as const;
+  };
+  const outline = (q: Quad, colour: string) => {
+    for (const [c, w] of [["#000", line * 3], [colour, line * 1.5]] as const) {
+      ctx.strokeStyle = c;
+      ctx.lineWidth = w;
+      poly(px(q));
+      ctx.stroke();
+    }
+  };
+  for (const c of codes) {
+    if (!c.quad) continue;
+    outline(c.quad, CODE_READ);
+    tag(`${letter.get(c.text)}${odd(c.text) ? " ≠" : ""}`, ...above(c.quad), odd(c.text) ? CODE_ODD : CODE_READ, "#000");
+  }
+  for (const u of unread) {
+    outline(u.quad, CODE_UNREAD);
+    tag("? Can't read", ...above(u.quad), CODE_UNREAD, "#000");
+  }
+
+  // Cases with nothing on them, when other cases have codes: a dashed yellow frame just inside the case.
+  const caseNames = result.cartons.map((_, i) => caseName({ names }, i));
+  const missing = casesWithoutCode(caseNames, codes, unread);
+  result.cartons.forEach((c, i) => {
+    if (!missing.includes(caseNames[i])) return;
+    const inset = (line * 8) / d;
+    const [x0, y0, x1, y1] = c.box;
+    ctx.setLineDash([line * 3, line * 2]);
+    for (const [colour, w] of [["#000", line * 2.5], [CODE_UNREAD, line]] as const) {
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = w;
+      ctx.strokeRect((x0 + inset) * d, (y0 + inset) * d, (x1 - x0 - 2 * inset) * d, (y1 - y0 - 2 * inset) * d);
+    }
+    ctx.setLineDash([]);
+    tag("– No code", (x0 + inset) * d + line * 2, (y0 + inset) * d + line * 2, CODE_UNREAD, "#000");
+  });
+
+  if (!codes.length && !unread.length) return;
+  // The list: what was read, one row per distinct code (the letters on the picture), then what wasn't.
+  const small = Math.round(fontPx * 0.8);
+  const font = ctx.font;
+  ctx.font = `600 ${small}px system-ui, sans-serif`;
+  type Row = { chip?: string; chipBg?: string; text: string; colour: string };
+  const rows: Row[] = [{ text: codesHeadline(groups), colour: "#d4d4d8" }];
+  groups.forEach((g, i) =>
+    rows.push({
+      chip: `${codeLetter(i)}${odd(g.text) ? " ≠" : ""}`,
+      chipBg: odd(g.text) ? CODE_ODD : CODE_READ,
+      text: [formatLabel(g.formats[0]), shortCode(g.text), listCases(g.cases), g.offCase ? `${g.offCase} not on a case` : ""].filter(Boolean).join("  ·  "),
+      colour: odd(g.text) ? CODE_ODD : "#fff",
+    }),
+  );
+  if (unread.length) rows.push({ chip: "?", chipBg: CODE_UNREAD, text: `Can't read: ${listCases(unread.map((u) => u.case ?? "not on a case"))}`, colour: CODE_UNREAD });
+  if (missing.length) rows.push({ chip: "–", chipBg: CODE_UNREAD, text: `No code: ${listCases(missing)}`, colour: CODE_UNREAD });
+  const pad = line * 3;
+  const gap = line * 2;
+  const rowH = small + line * 3;
+  const chipW = Math.max(0, ...rows.map((r) => (r.chip ? ctx.measureText(r.chip).width + line * 3 : 0)));
+  const W = ctx.canvas.width;
+  const H = ctx.canvas.height;
+  const w = Math.min(W - line * 4, pad * 2 + Math.max(...rows.map((r) => (r.chip ? chipW + gap : 0) + ctx.measureText(r.text).width)));
+  const h = pad * 2 + rows.length * rowH;
+  const boxes = result.cartons.map((c) => [c.box[0] / result.width, c.box[1] / result.height, c.box[2] / result.width, c.box[3] / result.height] as const);
+  const corner = clearestCorner(boxes, w / W, h / H);
+  const left = corner.endsWith("l") ? line * 2 : W - w - line * 2;
+  const top = corner.startsWith("t") ? line * 2 : H - h - line * 2;
+  ctx.fillStyle = "rgb(0 0 0 / 0.72)";
+  ctx.fillRect(left, top, w, h);
+  ctx.textBaseline = "top";
+  rows.forEach((r, k) => {
+    const y = top + pad + k * rowH;
+    let x = left + pad;
+    if (r.chip && r.chipBg) {
+      ctx.fillStyle = r.chipBg;
+      ctx.fillRect(x, y, chipW, small + line * 2);
+      ctx.fillStyle = "#000";
+      ctx.fillText(r.chip, x + line * 1.5, y + line);
+      x += chipW + gap;
+    }
+    ctx.fillStyle = r.colour;
+    ctx.fillText(r.text, x, y + line, Math.max(1, left + w - pad - x));
+  });
+  ctx.font = font;
 }

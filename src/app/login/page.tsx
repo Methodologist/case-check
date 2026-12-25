@@ -15,8 +15,8 @@ const ERRORS: Record<string, string> = {
   RESET_UNAVAILABLE: "Password reset isn't set up on this server yet.",
 };
 
-const input = "rounded-md border border-zinc-300 px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900";
-const button = "rounded-md bg-foreground px-4 py-2 font-medium text-background hover:opacity-90";
+const input = "border border-zinc-300 px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900";
+const button = "bg-foreground px-4 py-2 font-medium text-background hover:opacity-90";
 
 export default function LoginPage({ searchParams }: PageProps<"/login">) {
   return (
@@ -81,7 +81,7 @@ async function LoginForms({ searchParams }: { searchParams: PageProps<"/login">[
             Email
             <input name="email" type="email" autoComplete="username" required className={input} />
           </label>
-          <button type="submit" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
+          <button type="submit" className="border border-zinc-300 px-4 py-2 dark:border-zinc-700">
             Email me a link to set a password
           </button>
         </form>
@@ -122,7 +122,7 @@ function CodeForms({ error, next }: { error?: string; next: string }) {
             <input name="code" autoComplete="off" autoCapitalize="none" spellCheck={false} required className={input} />
           </label>
           <Trust />
-          <button type="submit" className="rounded-md border border-zinc-300 px-4 py-2 dark:border-zinc-700">
+          <button type="submit" className="border border-zinc-300 px-4 py-2 dark:border-zinc-700">
             Sign in with a backup code
           </button>
         </form>

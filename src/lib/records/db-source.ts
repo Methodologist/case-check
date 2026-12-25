@@ -16,7 +16,7 @@ export const MAX_ROWS = 5000;
 
 export const CHECK_COLUMNS =
   "id, captured_at, kind, layer, verdict, summary, cases_found, findings, details, photo_key, overlay_key, pallet_id";
-export const PALLET_COLUMNS = "id, created_at, label, flow, pattern_id, layers_planned, cases_wide, cases_deep, closed_at, archived_at, session_id";
+export const PALLET_COLUMNS = "id, created_at, label, flow, pattern_id, layers_planned, cases_wide, cases_deep, case_length_mm, case_width_mm, case_height_mm, closed_at, archived_at, session_id";
 
 export interface CheckRecordRow {
   id: string;
@@ -42,6 +42,9 @@ export interface PalletRow {
   layers_planned: number | null;
   cases_wide: number | null;
   cases_deep: number | null;
+  case_length_mm?: number | null;
+  case_width_mm?: number | null;
+  case_height_mm?: number | null;
   closed_at: string | null;
   archived_at: string | null;
   session_id: string | null;
@@ -71,6 +74,7 @@ export const toLinePallet = (r: PalletRow): LinePallet => ({
   patternId: r.pattern_id,
   layersPlanned: r.layers_planned,
   size: r.cases_wide && r.cases_deep ? { wide: r.cases_wide, deep: r.cases_deep } : null,
+  caseSize: r.case_length_mm && r.case_width_mm && r.case_height_mm ? { lengthMm: r.case_length_mm, widthMm: r.case_width_mm, heightMm: r.case_height_mm } : null,
   startedAt: new Date(r.created_at).toISOString(),
   finishedAt: r.closed_at ? new Date(r.closed_at).toISOString() : null,
   archivedAt: r.archived_at ? new Date(r.archived_at).toISOString() : null,

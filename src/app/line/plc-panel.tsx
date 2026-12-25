@@ -43,7 +43,7 @@ export function PlcPanel({
           <h2 id="plc" className="text-lg font-semibold tracking-tight">
             Simulated PLC · {line}
           </h2>
-          <span role="status" className={`rounded-full px-2.5 py-0.5 text-sm font-medium ${phase.tone}`}>
+          <span role="status" className={`px-2.5 py-0.5 text-sm font-medium ${phase.tone}`}>
             {phase.text}
           </span>
         </div>
@@ -53,7 +53,7 @@ export function PlcPanel({
       </header>
 
       {sim.fault && (
-        <p role="alert" className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+        <p role="alert" className="border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
           Fault: {sim.fault}. The line is held until the camera is back.
         </p>
       )}
@@ -115,7 +115,7 @@ export function PlcPanel({
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <button type="button" onClick={() => onUnplug(!unplugged)} className="rounded-md border border-zinc-300 px-3 py-1 dark:border-zinc-700">
+        <button type="button" onClick={() => onUnplug(!unplugged)} className="border border-zinc-300 px-3 py-1 dark:border-zinc-700">
           {unplugged ? "Reconnect the camera" : "Simulate a lost camera connection"}
         </button>
         <Link href="/settings#lines" className="underline">

@@ -4,11 +4,12 @@ import { Suspense } from "react";
 import { LocalTime } from "@/components/local-time";
 import { listPallets } from "@/lib/assistant/tools";
 import { getSignedIn } from "@/lib/backend/server";
-import { FLOW_LABEL, savedKey, sessionsOf, type PalletSession, type SavedPallet } from "@/lib/checks/pallets";
+import { FLOW_LABEL, savedKey, sessionsOf, sizeLabel, type PalletSession, type SavedPallet } from "@/lib/checks/pallets";
 import { dbSource } from "@/lib/records/db-source";
 import { palletsBySize, palletSizes, palletTypes } from "@/lib/records/pallet-types";
 import type { Flow } from "@/lib/records/types";
 import { Counts, plural, SizeCard } from "./size-card";
+import { CaseSizeEditor } from "./case-size-editor";
 import { SizeEditor } from "./size-editor";
 
 export const metadata: Metadata = { title: "Pallets" };
@@ -100,16 +101,32 @@ async function Pallets({ searchParams }: { searchParams: PageProps<"/pallets">["
         )}
       </div>
       <p className="text-zinc-600 dark:text-zinc-400">
-        One model per size (length × width × height, in cases): the average of every pallet in the sessions beside it. Open a session for the
+        One model per size (length × width × height, in cases), and per case size where pallets of one size have different cases: the
+        average of every pallet in the sessions beside it, drawn at its case size where that is set. Open a session for the
         average of its own pallets, and a pallet there to see it alone. Until you set a size, its length and width are read from the
         photos. Each case counts once per pallet, by its worst photo; archived pallets are left out.
       </p>
       {lists.size === 0 && <p className="text-zinc-600 dark:text-zinc-400">No pallets yet.</p>}
-      {types.map((t) => (
-        <SizeCard key={t.key} t={t} title="Sessions">
-          <SessionList saved={lists.get(t.key) ?? []} sizes={sizes} />
-        </SizeCard>
-      ))}
+      {[...Map.groupBy(types, (t) => t.key.split("@")[0])].map(([size, group]) =>
+        group.length === 1 ? (
+          <SizeCard key={group[0].key} t={group[0]} title="Sessions">
+            <SessionList saved={lists.get(group[0].key) ?? []} sizes={sizes} />
+          </SizeCard>
+        ) : (
+          // One pallet size with several case sizes: a model for each, under the size.
+          <section key={size} aria-labelledby={`size-${size}`} className="flex flex-col gap-3">
+            <h3 id={`size-${size}`} className="text-2xl font-semibold tracking-tight tabular-nums">
+              {group[0].grid ? sizeLabel({ wide: group[0].grid.cols, deep: group[0].grid.rows }, group[0].layers) : "Size not set"}
+              <span className="ml-3 text-sm font-normal text-zinc-600 dark:text-zinc-400">{plural(group.length, "case size")}</span>
+            </h3>
+            {group.map((t) => (
+              <SizeCard key={t.key} t={t} title="Sessions" sub>
+                <SessionList saved={lists.get(t.key) ?? []} sizes={sizes} />
+              </SizeCard>
+            ))}
+          </section>
+        ),
+      )}
       {waiting.length > 0 && (
         <article aria-labelledby="waiting" className="panel flex flex-col gap-4 p-4 sm:p-5">
           <h3 id="waiting" className="text-lg font-semibold tracking-tight">
@@ -179,6 +196,7 @@ function SessionList({ saved, sizes }: { saved: SavedPallet<Row>[]; sizes: Sizes
             </p>
             <div className="text-zinc-600 dark:text-zinc-400">
               <SizeEditor id={g.pallets[0].id} name={g.name} size={known?.size ?? null} layers={known?.layers ?? g.layersPlanned} fromPhotos={known?.from === "photos"} />
+              <CaseSizeEditor id={g.pallets[0].id} name={g.name} caseSize={g.pallets.find((p) => p.caseSize)?.caseSize ?? null} />
             </div>
             <ul>
               {sessions.slice(0, SESSIONS_SHOWN).map((x) => (

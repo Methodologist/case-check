@@ -2,6 +2,7 @@
  * Checking one photo, here in the browser: the models and OpenCV, then how the cases sit and whether
  * they look damaged. The camera page runs it on every new photo; re-checking a saved one runs the same.
  */
+import { caseFor, cleanText, finderShapeFor, MAX_CODES, notReadShapes, quadCentre, roundQuad, type SeenCode, type UnreadCode } from "@/lib/checks/codes";
 import { LIMITS, overLimit } from "@/lib/results/judge";
 import { layerPattern, PATTERNS } from "@/lib/results/patterns";
 import type { CheckKind, Finding, Verdict } from "@/lib/results/types";
@@ -9,10 +10,13 @@ import type { Point } from "@/lib/scale";
 import type { SeenMarker } from "@/lib/vision/aim";
 import { detectCartons, type CartonResult } from "@/lib/vision/carton-model";
 import type { Box } from "@/lib/vision/carton-seg";
-import { analyzeImage } from "@/lib/vision/cv-client";
+import { readCodes, type ReadCode } from "@/lib/vision/codes-client";
+import { analyzeImage, type CodeShape } from "@/lib/vision/cv-client";
 import { FACE_GAP, faceAlignment, MIN_FACE_PX, topsOnly } from "@/lib/vision/faces";
 import { analyzeLayer, caseRect, frontDeg, MIN_RELATIVE_CASES, relativeAngles, trustedEdgeDeg } from "@/lib/vision/layer";
 import { caseAt, centroid, inputPixelPx, measureCase, MIN_FILL, minAreaRect, rectAtAngle, touchesEdge, type CaseMeasurement, type RotatedRect } from "@/lib/vision/measure";
+import { frontRect } from "@/lib/vision/case-shape";
+import { withoutLabels } from "@/lib/vision/labels";
 import { fitOutline } from "@/lib/vision/outline-fit";
 import { gridPositions, readingOrder } from "@/lib/vision/reading-order";
 import { seamBetween } from "@/lib/vision/seam";
@@ -53,6 +57,12 @@ export interface PhotoCheck {
   names?: string[];
   /** Cases outlined in two pieces and joined (indexes into result.cartons): not judged for damage. */
   joined?: number[];
+  /** Barcodes and QR codes read off the photo, each with the case it's on; null when the reader failed. A list only. */
+  codes?: SeenCode[] | null;
+  /** Why the codes weren't read. */
+  codesNote?: string | null;
+  /** Barcodes and QR codes OpenCV's finder saw where nothing was read: labels there but unreadable. */
+  codesUnread?: UnreadCode[];
 }
 
 export interface DamageCheck {
@@ -382,21 +392,6 @@ function checkOrientation(
   return { orientation: { basis: "relative", verdict, summary, findings, marks, planned: [], gaps }, orientationNote: layerNote };
 }
 
-/** The front face's rectangle in the photo and its edge points (the whole case when only one face shows). */
-function frontRect(c: CartonResult["cartons"][number]): { rect: RotatedRect; points: readonly Point[] } | null {
-  const f = c.faces;
-  if (!f) {
-    const rect = caseRect(c);
-    return rect && { rect, points: c.outline.points };
-  }
-  const inFront = c.outline.points.filter((p) => p.x >= f.front[0] - 1 && p.x <= f.front[1] + 1);
-  const points = inFront.length >= 3 ? inFront : c.outline.points;
-  // Drawn at the angle the check used, so the box and its verdict can't disagree.
-  const deg = frontDeg(c) ?? trustedEdgeDeg({ edge: c.frontEdge ?? c.edge });
-  const rect = deg === null ? minAreaRect(points) : rectAtAngle(points, deg);
-  return rect && { rect, points };
-}
-
 /** A share as a percentage for a photo label: one decimal under 10%, so 4.3% doesn't read as 4%. */
 const shortPct = (share: number) => (share < 0.1 ? (share * 100).toFixed(1) : String(Math.round(share * 100)));
 
@@ -414,19 +409,59 @@ export async function checkPhoto(
   { kind, markerMm, layer, savedNames }: { kind: CheckKind; markerMm: number; layer: number; savedNames?: SavedNames },
 ): Promise<PhotoCheck> {
   // from-image: turn phone photos upright using their EXIF orientation, as the <img> does.
-  // One copy for the model, one for OpenCV: each worker takes (and closes) its own.
-  const [forModel, forCv] = await Promise.all([
+  // One copy each for the model, OpenCV and the code reader: each worker takes (and closes) its own.
+  const [forModel, forCv, forCodes] = await Promise.all([
+    createImageBitmap(blob, { imageOrientation: "from-image" }),
     createImageBitmap(blob, { imageOrientation: "from-image" }),
     createImageBitmap(blob, { imageOrientation: "from-image" }),
   ]);
-  const [result, cv] = await Promise.all([
+  const failed = (e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : String(e) });
+  const [result, cv, read] = await Promise.all([
     detectCartons(forModel),
-    analyzeImage(forCv, PHOTO_CV_SIDE).then(
-      (r) => ({ ok: true as const, r }),
-      (e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : String(e) }),
-    ),
+    analyzeImage(forCv, PHOTO_CV_SIDE, true).then((r) => ({ ok: true as const, r }), failed),
+    readCodes(forCodes).then((r) => ({ ok: true as const, r }), failed),
   ]);
-  return cv.ok
-    ? buildCheck(kind, result, cv.r.markers, cv.r.sharpness, markerMm, null, layer, savedNames)
-    : buildCheck(kind, result, [], null, markerMm, cv.message, layer, savedNames);
+  // The finder's corners are in the photo's pixels: as shares of it, like the codes read.
+  const shapes = cv.ok && cv.r.width && cv.r.height ? (cv.r.codeShapes ?? []).map((sh) => shapeShare(sh, cv.r.width, cv.r.height)) : [];
+  // Labels found, read or not, are left out when the cases' edges, faces and angles are measured: their
+  // sharp edges would otherwise pass for the case's own (see lib/vision/labels.ts).
+  const labels = [...(read.ok ? read.r.map((c) => roundQuad(c.corners)) : []), ...shapes.filter((sh) => sh.corners.length === 4).map((sh) => roundQuad(sh.corners))];
+  const cases = withoutLabels(result, labels);
+  const check = cv.ok
+    ? buildCheck(kind, cases, cv.r.markers, cv.r.sharpness, markerMm, null, layer, savedNames)
+    : buildCheck(kind, cases, [], null, markerMm, cv.message, layer, savedNames);
+  if (!read.ok) return { ...check, codes: null, codesNote: `Barcodes and QR codes couldn't be read (${read.message}).`, codesUnread: [] };
+  return { ...check, ...codesOnCases(read.r, shapes, check), codesNote: null };
+}
+
+const shapeShare = (sh: CodeShape, w: number, h: number) => ({ kind: sh.kind, corners: sh.corners.map((p) => ({ x: p.x / w, y: p.y / h })) });
+
+/**
+ * Each code read, with the name of the case it's printed on, and the finder's shapes where nothing was read
+ * (the outlines as checked, so names match the photo's). All positions as shares of the photo.
+ */
+export function codesOnCases(
+  read: readonly ReadCode[],
+  shapes: readonly { kind: CodeShape["kind"]; corners: { x: number; y: number }[] }[],
+  { result, names }: Pick<PhotoCheck, "result" | "names">,
+): { codes: SeenCode[]; codesUnread: UnreadCode[] } {
+  const { width, height } = result;
+  const boxes = result.cartons.map((c) => [c.box[0] / width, c.box[1] / height, c.box[2] / width, c.box[3] / height] as const);
+  const caseAt = (at: { x: number; y: number }) => {
+    const i = width && height ? caseFor(at, boxes) : -1;
+    return i < 0 ? null : (names?.[i] ?? String(i + 1));
+  };
+  const seen = shapes.filter((sh) => sh.corners.length === 4).map((sh) => ({ kind: sh.kind, quad: roundQuad(sh.corners) }));
+  const readQuads = read.slice(0, MAX_CODES).map((c) => roundQuad(c.corners));
+  // Outlined where the finder saw the label when it did (the whole label, not the reader's line across a barcode).
+  const codes = read.slice(0, MAX_CODES).map((c, i) => ({
+    format: c.format.slice(0, 40),
+    text: cleanText(c.text),
+    case: caseAt(c.at),
+    quad: finderShapeFor(readQuads[i], seen)?.quad ?? readQuads[i],
+  }));
+  const codesUnread = notReadShapes(seen, readQuads)
+    .slice(0, MAX_CODES)
+    .map((sh) => ({ ...sh, case: caseAt(quadCentre(sh.quad)) }));
+  return { codes, codesUnread };
 }

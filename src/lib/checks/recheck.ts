@@ -7,6 +7,7 @@ import { z } from "zod";
 import { casesNamed, findingCases, readLayout, worse, type SavedLayout } from "@/lib/records/stack";
 import type { LineCheck } from "@/lib/records/types";
 import type { Area, CheckKind, Finding, Verdict } from "@/lib/results/types";
+import { MAX_CODES, seenCode, unreadCode } from "./codes";
 import { finding, type CheckRow } from "./saved";
 
 const verdict = z.enum(["pass", "review", "fail"]);
@@ -40,6 +41,10 @@ export const recheckInput = z.object({
   model: z.string().min(1).max(80),
   /** The alignment result found now; without it the saved one stays. */
   alignment: alignmentInput.optional(),
+  /** Barcodes and QR codes read now (null: the reader failed); without them the saved list stays. */
+  codes: z.array(seenCode).max(MAX_CODES).nullable().optional(),
+  codesNote: z.string().max(300).nullable().optional(),
+  codesUnread: z.array(unreadCode).max(MAX_CODES).optional(),
 });
 export type RecheckInput = z.infer<typeof recheckInput>;
 
@@ -64,6 +69,12 @@ function alignmentOf(c: Saved, others: Finding[]): Verdict | null {
  * new damage result.
  */
 export function applyRecheck(c: Saved, input: RecheckInput, at: string, drawn = true, alignmentDrawn = true): Saved | null {
+  const next = applyResults(c, input, at, drawn, alignmentDrawn);
+  if (!next || input.codes === undefined) return next;
+  return { ...next, details: { ...next.details, codes: input.codes, codesNote: input.codesNote ?? null, codesUnread: input.codesUnread ?? [] } };
+}
+
+function applyResults(c: Saved, input: RecheckInput, at: string, drawn: boolean, alignmentDrawn: boolean): Saved | null {
   const layout = readLayout(c.details);
   if (layout && layout.cases.length !== input.cases.length) return null;
   const fresh = input.alignment;
@@ -154,9 +165,17 @@ export interface RecheckPhoto {
   alignment: Finding[];
 }
 
-export const photosToRecheck = (checks: readonly LineCheck[]): RecheckPhoto[] =>
+/**
+ * The photos to check again, in the order they are taken: those in `steps` (a pallet's verification steps, by check
+ * id) in that order first, then the rest oldest first.
+ */
+export const photosToRecheck = (checks: readonly LineCheck[], steps: readonly (string | null)[] = []): RecheckPhoto[] =>
   checks
     .filter((c) => c.hasPhoto)
+    .toSorted((a, b) => {
+      const [i, j] = [steps.indexOf(a.id), steps.indexOf(b.id)].map((k) => (k < 0 ? Infinity : k));
+      return i - j || a.capturedAt.localeCompare(b.capturedAt);
+    })
     .map((c) => ({
       id: c.id,
       kind: c.kind,

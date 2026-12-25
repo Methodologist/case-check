@@ -142,6 +142,11 @@ export function toSavedInput(
       scores: result.cartons.map((c) => Math.round(c.score * 100) / 100),
       auto: shot.auto,
       layout: layoutOf(check),
+      // Barcodes and QR codes on the photo (a list only; null: the reader didn't run).
+      codes: check.codes ?? null,
+      codesNote: check.codesNote ?? null,
+      // Labels OpenCV's finder saw where nothing could be read.
+      codesUnread: check.codesUnread ?? [],
       // Which side of the pallet, when the photo was a step of the guided sequence.
       ...(shot.kind === "pallet" && shot.side ? { side: shot.side } : {}),
     },

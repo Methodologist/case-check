@@ -2,17 +2,21 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { CodeList } from "@/components/code-list";
 import { FocusFrame } from "@/components/focus-frame";
 import { LocalTime } from "@/components/local-time";
 import { CheckBadge, VerdictBadge } from "@/components/verdict";
 import { KIND_LABEL } from "@/lib/format";
 import { getSignedIn } from "@/lib/backend/server";
 import { backFrom, type BackLink } from "@/lib/back-link";
+import { casesWithoutCode, codesOf, unreadOf } from "@/lib/checks/codes";
+import { readLayout } from "@/lib/records/stack";
 import { focusOfCheck } from "@/lib/checks/focus";
 import { type CheckRow, pictureUrl } from "@/lib/checks/saved";
 import { FINDING_LABELS } from "@/lib/results/judge";
 import type { Verdict } from "@/lib/results/types";
 import { deleteCheck } from "./actions";
+import { ConfirmParts } from "./confirm-parts";
 
 export const metadata: Metadata = { title: "Saved check" };
 
@@ -73,7 +77,11 @@ async function Detail({ params, searchParams }: Pick<PageProps<"/checks/[id]">, 
   const { data } = await user.db.from("checks").select("*").eq("id", id).maybeSingle();
   const r = data as CheckRow | null;
   if (!r) notFound();
-  const { data: pallet } = r.pallet_id ? await user.db.from("pallets").select("id, label").eq("id", r.pallet_id).maybeSingle() : { data: null };
+  const [{ data: pallet }, { data: todo }] = await Promise.all([
+    r.pallet_id ? user.db.from("pallets").select("id, label").eq("id", r.pallet_id).maybeSingle() : Promise.resolve({ data: null }),
+    user.db.from("checks").select("id").is("confirmed", null).neq("id", r.id).order("captured_at", { ascending: false }).limit(1),
+  ]);
+  const next = ((todo ?? []) as { id: string }[])[0]?.id ?? null;
   const d = r.details as Record<string, unknown>;
   const notes = [d.note, d.orientationNote, d.damageNote].filter((n): n is string => typeof n === "string" && n.length > 0);
   const size = d.measurement as { lengthMm: number; widthMm: number; resolutionMm: number } | null | undefined;
@@ -81,7 +89,7 @@ async function Detail({ params, searchParams }: Pick<PageProps<"/checks/[id]">, 
   const caption = "text-xs font-medium uppercase tracking-wide text-zinc-500";
   // Both pictures are shown framed on the cases and what was marked; each link opens the whole picture.
   const focus = focusOfCheck(d, r.findings);
-  const frame = "rounded-md bg-zinc-100 dark:bg-zinc-900";
+  const frame = "bg-zinc-100 dark:bg-zinc-900";
   const whole = focus ? "Open the whole picture" : undefined;
   const alignment = checkVerdict(d.checks, "alignment");
   const damage = checkVerdict(d.checks, "damage");
@@ -187,8 +195,27 @@ async function Detail({ params, searchParams }: Pick<PageProps<"/checks/[id]">, 
         </dl>
       </section>
 
+      <CodeList
+        codes={codesOf(d)}
+        unread={unreadOf(d).map((u) => u.case ?? "a spot not on any case")}
+        missing={casesWithoutCode(
+          (readLayout(d)?.cases ?? []).map((c, i) => c.name ?? String(i + 1)),
+          codesOf(d) ?? [],
+          unreadOf(d),
+        )}
+        note={
+          typeof d.codesNote === "string"
+            ? d.codesNote
+            : codesOf(d) === null
+              ? `This photo was saved before barcodes and QR codes were read${r.pallet_id ? ": Re-check on its pallet reads them" : ""}.`
+              : null
+        }
+      />
+
+      <ConfirmParts id={r.id} verdict={r.verdict} checks={d.checks} confirmed={r.confirmed} next={next} />
+
       <form action={deleteCheck.bind(null, r.id)}>
-        <button type="submit" className="rounded-md border border-red-300 px-3 py-1.5 text-sm text-red-700 dark:border-red-800 dark:text-red-400">
+        <button type="submit" className="border border-red-300 px-3 py-1.5 text-sm text-red-700 dark:border-red-800 dark:text-red-400">
           Delete this check and its photos
         </button>
       </form>

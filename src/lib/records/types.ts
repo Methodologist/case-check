@@ -16,6 +16,13 @@ export interface PalletSize {
   deep: number;
 }
 
+/** One case's size in whole millimetres, as it sits on the pallet: length across the front, width front to back, height. */
+export interface CaseSize {
+  lengthMm: number;
+  widthMm: number;
+  heightMm: number;
+}
+
 export interface LinePallet {
   id: string;
   /** What people call it, e.g. "P-1003". */
@@ -25,6 +32,8 @@ export interface LinePallet {
   layersPlanned: number | null;
   /** Cases wide and deep, as the owner set it; null when it is to be read from the photos (see palletSizes). */
   size: PalletSize | null;
+  /** The cases' size, as the owner set it; null or missing when not set (the 3D view then measures or guesses the height). */
+  caseSize?: CaseSize | null;
   /** ISO 8601. */
   startedAt: string;
   /** ISO 8601; null while the pallet is still being built or broken down. */

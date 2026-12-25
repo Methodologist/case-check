@@ -94,6 +94,8 @@ export interface CheckRow {
   photo_width: number | null;
   photo_height: number | null;
   pallet_id: string | null;
+  /** The owner's answers on whether the result was right (lib/checks/confirm.ts); null until they give one. */
+  confirmed: unknown;
 }
 
 /** Columns the list page needs (not the findings and details). */

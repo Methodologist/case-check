@@ -5,7 +5,7 @@
  * Both act as the signed-in user, so row-level security keeps each user to their own pallets.
  */
 import { getSignedIn } from "@/lib/backend/server";
-import { newPalletInput } from "@/lib/checks/pallets";
+import { newPalletInput, savedKey } from "@/lib/checks/pallets";
 import { PALLET_COLUMNS, type PalletRow, toLinePallet } from "@/lib/records/db-source";
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -32,9 +32,20 @@ export async function POST(request: Request) {
     const b = before as { id: string; session_id: string | null };
     sessionId = b.session_id ?? b.id;
   }
+  // A new session of a saved pallet keeps the cases' size set on it before: the same kind of pallet, the same cases.
+  const { data: sized } = await user.db
+    .from("pallets")
+    .select("label, flow, case_length_mm, case_width_mm, case_height_mm")
+    .not("case_length_mm", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(1000);
+  const same = ((sized ?? []) as { label: string; flow: typeof p.flow; case_length_mm: number; case_width_mm: number; case_height_mm: number }[]).find(
+    (k) => savedKey(k) === savedKey(p),
+  );
+  const caseSize = same ? { case_length_mm: same.case_length_mm, case_width_mm: same.case_width_mm, case_height_mm: same.case_height_mm } : {};
   const { data, error } = await user.db
     .from("pallets")
-    .insert({ label: p.label, flow: p.flow, layers_planned: p.layersPlanned, cases_wide: p.size?.wide ?? null, cases_deep: p.size?.deep ?? null, pattern_id: p.patternId, notes: p.notes, session_id: sessionId })
+    .insert({ label: p.label, flow: p.flow, layers_planned: p.layersPlanned, cases_wide: p.size?.wide ?? null, cases_deep: p.size?.deep ?? null, ...caseSize, pattern_id: p.patternId, notes: p.notes, session_id: sessionId })
     .select(PALLET_COLUMNS)
     .single();
   if (error || !data) {

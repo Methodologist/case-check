@@ -1,15 +1,19 @@
 /**
  * PATCH  /api/pallets/<id>: finish or reopen a pallet ({"closed": true|false}), archive or restore it
  *        ({"archived": true|false}), or set its size ({"size": {"layers": 3, "wide": 2, "deep": 2}}), which goes on
- *        every session of the same saved pallet, since they are the same kind of pallet.
+ *        every session of the same saved pallet, since they are the same kind of pallet; or its cases' size in whole
+ *        millimetres ({"caseSize": {"lengthMm": 286, "widthMm": 152, "heightMm": 222}}, or null to clear it), likewise.
  * DELETE /api/pallets/<id>: delete the pallet for good, with every check saved to it and their photos.
  * As the signed-in user: someone else's pallet is not found.
  */
 import { deletePhotos } from "@/lib/backend/photos";
 import { getSignedIn } from "@/lib/backend/server";
 import { palletUpdate, savedKey } from "@/lib/checks/pallets";
+import type { z } from "zod";
 import { isUuid, PALLET_COLUMNS, type PalletRow, toLinePallet } from "@/lib/records/db-source";
 import type { Flow } from "@/lib/records/types";
+
+type PalletUpdate = z.infer<typeof palletUpdate>;
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
@@ -19,9 +23,13 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/pallets/[i
   const user = await getSignedIn();
   if (!user) return json(401, { error: "Sign in to change pallets." });
   const parsed = palletUpdate.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return json(400, { error: 'Send {"closed": true|false}, {"archived": true|false} and/or {"size": {"layers": 1-50, "wide": 1-12, "deep": 1-12}}.' });
-  const { size } = parsed.data;
-  if (size) {
+  if (!parsed.success) {
+    return json(400, {
+      error: 'Send {"closed": true|false}, {"archived": true|false}, {"size": {"layers": 1-50, "wide": 1-12, "deep": 1-12}} and/or {"caseSize": {"lengthMm", "widthMm", "heightMm"}} in whole millimetres, 20-3000, or null.',
+    });
+  }
+  const { size, caseSize } = parsed.data;
+  if (size || caseSize !== undefined) {
     const { data: rows, error: listError } = await user.db.from("pallets").select("id, label, flow").order("created_at", { ascending: false }).limit(5000);
     if (listError) return json(502, { error: "The size couldn't be saved. Try again." });
     const all = (rows ?? []) as { id: string; label: string; flow: Flow }[];
@@ -30,10 +38,10 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/pallets/[i
     const ids = all.filter((p) => savedKey(p) === savedKey(mine)).map((p) => p.id);
     // In lots, so a pallet with many sessions doesn't make too long a request.
     for (let i = 0; i < ids.length; i += 100) {
-      const { error } = await user.db.from("pallets").update({ cases_wide: size.wide, cases_deep: size.deep, layers_planned: size.layers }).in("id", ids.slice(i, i + 100));
+      const { error } = await user.db.from("pallets").update(sizeColumns(size, caseSize)).in("id", ids.slice(i, i + 100));
       if (error) return json(502, { error: "The size couldn't be saved on every session. Try again." });
     }
-    if (parsed.data.closed === undefined && parsed.data.archived === undefined) return json(200, { size, sessions: ids.length });
+    if (parsed.data.closed === undefined && parsed.data.archived === undefined) return json(200, { size, caseSize, sessions: ids.length });
   }
   const now = new Date().toISOString();
   const change: { closed_at?: string | null; archived_at?: string | null } = {};
@@ -43,6 +51,16 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/pallets/[i
   if (error) return json(502, { error: "The pallet couldn't be changed. Try again." });
   if (!data) return json(404, { error: "No such pallet." });
   return json(200, { pallet: toLinePallet(data as unknown as PalletRow) });
+}
+
+/** The columns a size and a case size set; a case size of null clears it. */
+function sizeColumns(size: PalletUpdate["size"], caseSize: PalletUpdate["caseSize"]) {
+  return {
+    ...(size ? { cases_wide: size.wide, cases_deep: size.deep, layers_planned: size.layers } : {}),
+    ...(caseSize !== undefined
+      ? { case_length_mm: caseSize?.lengthMm ?? null, case_width_mm: caseSize?.widthMm ?? null, case_height_mm: caseSize?.heightMm ?? null }
+      : {}),
+  };
 }
 
 export async function DELETE(_request: Request, ctx: RouteContext<"/api/pallets/[id]">) {

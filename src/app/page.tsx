@@ -22,13 +22,13 @@ export default function Home() {
           phone&apos;s browser in under a second, and every saved check keeps its photo.
         </p>
         <div className="flex flex-wrap gap-3">
-          <Link href="/capture" className="rounded-full bg-white px-5 py-2.5 font-medium text-zinc-950 hover:bg-zinc-200">
+          <Link href="/capture" className="bg-white px-5 py-2.5 font-medium text-zinc-950 hover:bg-zinc-200 font-mono text-xs uppercase tracking-[0.12em]">
             Open the camera
           </Link>
-          <Link href="/results" className="rounded-full border border-hairline bg-surface/60 px-5 py-2.5 text-zinc-100 hover:bg-white/5">
+          <Link href="/results" className="border border-hairline bg-surface/60 px-5 py-2.5 text-zinc-100 hover:bg-white/5 font-mono text-xs uppercase tracking-[0.12em]">
             Dashboard
           </Link>
-          <Link href="/how-it-works" className="rounded-full border border-hairline bg-surface/60 px-5 py-2.5 text-zinc-100 hover:bg-white/5">
+          <Link href="/how-it-works" className="border border-hairline bg-surface/60 px-5 py-2.5 text-zinc-100 hover:bg-white/5 font-mono text-xs uppercase tracking-[0.12em]">
             How it works
           </Link>
         </div>
@@ -41,13 +41,13 @@ export default function Home() {
             <ul className="flex flex-col gap-2 text-sm">
               {s.built.map((b) => (
                 <li key={b} className="flex items-start gap-2 text-zinc-200">
-                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-good" />
+                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 bg-good" />
                   {b}
                 </li>
               ))}
               {s.planned.map((p) => (
                 <li key={p} className="flex items-start gap-2 text-muted">
-                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full border border-zinc-500" />
+                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 border border-zinc-500" />
                   {p} <span className="eyebrow ml-auto shrink-0 !text-[10px]">planned</span>
                 </li>
               ))}

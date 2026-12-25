@@ -9,7 +9,7 @@ import { useState } from "react";
 import { fullSizeInput, MAX_ACROSS, MAX_LAYERS, sizeLabel } from "@/lib/checks/pallets";
 import type { PalletSize } from "@/lib/records/types";
 
-const field = "w-14 rounded border border-zinc-300 bg-transparent px-2 py-0.5 text-base dark:border-zinc-700";
+const field = "w-14 border border-zinc-300 bg-transparent px-2 py-0.5 text-base dark:border-zinc-700";
 
 interface Props {
   /** Any session of the saved pallet. */
@@ -91,7 +91,7 @@ export function SizeEditor({ id, name, size, layers, fromPhotos }: Props) {
           <input type="number" inputMode="numeric" min={1} max={max} required autoFocus={i === 0} value={value} onChange={(e) => set(e.target.value)} className={field} />
         </label>
       ))}
-      <button type="submit" disabled={busy || !typed.success} className="rounded-md bg-foreground px-3 py-0.5 font-medium text-background disabled:opacity-50">
+      <button type="submit" disabled={busy || !typed.success} className="bg-foreground px-3 py-0.5 font-medium text-background disabled:opacity-50">
         Save size
       </button>
       <button type="button" disabled={busy} onClick={() => setEditing(false)} className="text-zinc-500 underline">

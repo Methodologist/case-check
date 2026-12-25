@@ -4,8 +4,9 @@
  */
 import type { ReactNode } from "react";
 import { Stack3D, type LegendItem } from "@/components/stack-3d";
-import { sizeLabel } from "@/lib/checks/pallets";
+import { caseSizeLabel, sizeLabel } from "@/lib/checks/pallets";
 import type { PalletType } from "@/lib/records/pallet-types";
+import type { CaseSize } from "@/lib/records/types";
 import { HOT_SHARE, hotspotScene } from "@/lib/records/stack-scene";
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -18,8 +19,16 @@ const LEGEND: LegendItem[] = [
   { tone: "none", label: "Not captured" },
 ];
 
-export function SizeCard({ t, title, children }: { t: PalletType; title: string; children: ReactNode }) {
-  const name = t.grid ? sizeLabel({ wide: t.grid.cols, deep: t.grid.rows }, t.layers) : "Size not set";
+/**
+ * caseSize: the cases' size, if not the group's own (t.caseSize); the model is drawn at it. sub: one of several case
+ * sizes under a heading for the pallet size, so the card is headed by its case size.
+ */
+export function SizeCard({ t, title, children, caseSize, sub }: { t: PalletType; title: string; children: ReactNode; caseSize?: CaseSize | null; sub?: boolean }) {
+  const cases = caseSize ?? t.caseSize;
+  const size = t.grid ? sizeLabel({ wide: t.grid.cols, deep: t.grid.rows }, t.layers) : "Size not set";
+  const caseText = cases ? `Cases ${caseSizeLabel(cases)}` : "Case size not set";
+  const name = sub ? caseText : size;
+  const Heading = sub ? "h4" : "h3";
   const unplaced = [...t.map.layers, ...Object.values(t.map.sides)].reduce((n, z) => n + z.unplaced, 0);
   const placed = t.photos - unplaced;
   const id = `type-${t.key}`;
@@ -27,9 +36,10 @@ export function SizeCard({ t, title, children }: { t: PalletType; title: string;
   return (
     <article aria-labelledby={id} className="panel flex flex-col gap-4 p-4 sm:p-5">
       <header className="flex flex-wrap items-baseline gap-x-3">
-        <h3 id={id} className="text-2xl font-semibold tracking-tight tabular-nums">
+        <Heading id={id} className={`${sub ? "text-xl" : "text-2xl"} font-semibold tracking-tight tabular-nums`}>
           {name}
-        </h3>
+        </Heading>
+        {!sub && <p className="text-sm font-medium tabular-nums">{caseText}</p>}
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
           {t.grid ? `${t.grid.cols} long, ${t.grid.rows} wide${t.layers ? `, ${plural(t.layers, "layer")} high` : ""} · ` : "Set it to see these on a model · "}
           average of {plural(t.pallets, "pallet")} in {plural(t.sessions, "session")}, {plural(t.photos, "photo")}
@@ -39,8 +49,8 @@ export function SizeCard({ t, title, children }: { t: PalletType; title: string;
         <div className="min-w-0">
           {placed > 0 && t.map.layers.length > 0 ? (
             <Stack3D
-              scene={hotspotScene(t.map)}
-              label={`Problem map of ${name} pallets, from ${plural(placed, "layer or side photo")}. The positions are listed below the view.`}
+              scene={hotspotScene(t.map, cases)}
+              label={`Problem map of ${size} pallets, ${caseText.toLowerCase()}, from ${plural(placed, "layer or side photo")}. The positions are listed below the view.`}
               legend={LEGEND}
               hint="A percentage is the share of pallets with a problem at that case: one of two shows 50%. The band along the base is how that side's photos went. Tap a case for what was found."
             />

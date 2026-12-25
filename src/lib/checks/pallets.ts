@@ -4,7 +4,7 @@
  * apart); the same three checks serve both, in the opposite order.
  */
 import { z } from "zod";
-import { FLOWS, type Flow, type LinePallet, type PalletSize } from "@/lib/records/types";
+import { type CaseSize, FLOWS, type Flow, type LinePallet, type PalletSize } from "@/lib/records/types";
 
 /** The most cases a layer can be across, either way. */
 export const MAX_ACROSS = 12;
@@ -17,6 +17,14 @@ export const fullSizeInput = sizeInput.extend({ layers: high });
 
 /** Length × width × height, in cases: "3 × 2 × 4" is 3 across the front, 2 front to back, 4 layers. */
 export const sizeLabel = (s: PalletSize, layers: number | null): string => `${s.wide} × ${s.deep}${layers ? ` × ${layers}` : ""}`;
+
+/** A case's sides in whole millimetres: from a small carton to the longest a pallet takes. */
+export const CASE_MM = { min: 20, max: 3000 } as const;
+const mm = z.number().int().min(CASE_MM.min).max(CASE_MM.max);
+export const caseSizeInput = z.object({ lengthMm: mm, widthMm: mm, heightMm: mm });
+
+/** "286 × 152 × 222 mm": length across the front × width front to back × height. */
+export const caseSizeLabel = (c: CaseSize): string => `${c.lengthMm} × ${c.widthMm} × ${c.heightMm} mm`;
 
 export const newPalletInput = z.object({
   label: z.string().trim().min(1).max(60),
@@ -32,10 +40,10 @@ export const newPalletInput = z.object({
 
 export type NewPallet = z.infer<typeof newPalletInput>;
 
-/** Finish or reopen a pallet, archive or restore it, set its size: at least one of them. */
+/** Finish or reopen a pallet, archive or restore it, set its size or its cases' size (null clears it): at least one of them. */
 export const palletUpdate = z
-  .object({ closed: z.boolean().optional(), archived: z.boolean().optional(), size: fullSizeInput.optional() })
-  .refine((u) => u.closed !== undefined || u.archived !== undefined || u.size !== undefined, { message: "nothing to change" });
+  .object({ closed: z.boolean().optional(), archived: z.boolean().optional(), size: fullSizeInput.optional(), caseSize: caseSizeInput.nullable().optional() })
+  .refine((u) => u.closed !== undefined || u.archived !== undefined || u.size !== undefined || u.caseSize !== undefined, { message: "nothing to change" });
 
 /** A label to start from: OUT for pallets being built, IN for incoming ones, then the local time. */
 export function defaultLabel(flow: Flow, at = new Date()): string {

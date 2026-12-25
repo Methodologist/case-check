@@ -57,13 +57,13 @@ export function DashboardHeader({ range, children }: { range?: RangeKey; childre
 
 function RangeControl({ range }: { range: RangeKey }) {
   return (
-    <nav aria-label="Time range" className="inline-flex self-start rounded-full border border-hairline bg-surface/60 p-1 text-sm">
+    <nav aria-label="Time range" className="inline-flex self-start border border-hairline bg-surface/60 p-1 text-sm">
       {(Object.keys(RANGES) as RangeKey[]).map((k) => (
         <Link
           key={k}
           href={k === "7d" ? "/results" : `/results?range=${k}`}
           aria-current={k === range ? "page" : undefined}
-          className={`rounded-full px-3 py-1 ${k === range ? "bg-white text-zinc-950 shadow" : "text-zinc-300 hover:text-white"}`}
+          className={`px-3 py-1 ${k === range ? "bg-white text-zinc-950 shadow" : "text-zinc-300 hover:text-white"}`}
         >
           {RANGES[k].label}
         </Link>
@@ -104,11 +104,11 @@ export function DashboardView({ range, nowIso, rows, summary: s, truncated, phot
             within seconds.
           </p>
           <div className="flex flex-wrap gap-3">
-            <Link href="/capture" className="rounded-full bg-white px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-200">
+            <Link href="/capture" className="bg-white px-4 py-2 font-medium text-zinc-950 hover:bg-zinc-200 font-mono text-xs uppercase tracking-[0.12em]">
               Open the camera
             </Link>
             {range !== "90d" && (
-              <Link href="/results?range=90d" className="rounded-full border border-hairline px-4 py-2 text-sm text-zinc-200 hover:bg-white/5">
+              <Link href="/results?range=90d" className="border border-hairline px-4 py-2 text-zinc-200 hover:bg-white/5 font-mono text-xs uppercase tracking-[0.12em]">
                 Look back 90 days
               </Link>
             )}
@@ -165,14 +165,14 @@ export function DashboardView({ range, nowIso, rows, summary: s, truncated, phot
                       </span>
                     </div>
                     <div
-                      className="h-2 rounded-full bg-series-1/20"
+                      className="h-2 bg-series-1/20"
                       role="meter"
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={Math.round(k.passRate * 100)}
                       aria-label={`${KIND_NAME[k.kind]} pass rate`}
                     >
-                      <div className="h-full rounded-full bg-series-1" style={{ width: `${k.passRate * 100}%` }} />
+                      <div className="h-full bg-series-1" style={{ width: `${k.passRate * 100}%` }} />
                     </div>
                   </li>
                 ))}
@@ -201,7 +201,7 @@ export function DashboardView({ range, nowIso, rows, summary: s, truncated, phot
                   <li key={r.id}>
                     <Link
                       href={withFrom(`/checks/${r.id}`, "/dashboard")}
-                      className="group flex h-full flex-col overflow-hidden rounded-xl border border-hairline bg-surface-raised/60 transition hover:border-white/25"
+                      className="group flex h-full flex-col overflow-hidden border border-hairline bg-surface-raised/60 transition hover:border-white/25"
                     >
                       <div className="relative aspect-square overflow-hidden bg-black/40">
                         {(r.overlay_key || r.photo_key) && (
@@ -213,7 +213,7 @@ export function DashboardView({ range, nowIso, rows, summary: s, truncated, phot
                             )}
                           </FocusFrame>
                         )}
-                        <span className="absolute left-2 top-2 rounded-full bg-black/65 px-2 py-1 text-xs backdrop-blur">
+                        <span className="absolute left-2 top-2 bg-black/65 px-2 py-1 text-xs backdrop-blur">
                           <VerdictBadge verdict={r.verdict} size="sm" />
                         </span>
                       </div>

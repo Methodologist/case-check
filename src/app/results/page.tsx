@@ -72,14 +72,14 @@ function Locked({ configured }: { configured: boolean }) {
         </p>
         <div className="flex flex-wrap gap-3">
           {configured && (
-            <Link href="/login?next=/results" className="rounded-full bg-white px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-200">
+            <Link href="/login?next=/results" className="bg-white px-4 py-2 font-medium text-zinc-950 hover:bg-zinc-200 font-mono text-xs uppercase tracking-[0.12em]">
               Sign in
             </Link>
           )}
-          <Link href="/capture" className="rounded-full border border-hairline px-4 py-2 text-sm text-zinc-200 hover:bg-white/5">
+          <Link href="/capture" className="border border-hairline px-4 py-2 text-zinc-200 hover:bg-white/5 font-mono text-xs uppercase tracking-[0.12em]">
             Try the camera, no sign-in needed
           </Link>
-          <Link href="/how-it-works" className="rounded-full border border-hairline px-4 py-2 text-sm text-zinc-200 hover:bg-white/5">
+          <Link href="/how-it-works" className="border border-hairline px-4 py-2 text-zinc-200 hover:bg-white/5 font-mono text-xs uppercase tracking-[0.12em]">
             How it works
           </Link>
         </div>

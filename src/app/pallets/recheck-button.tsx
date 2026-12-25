@@ -7,6 +7,7 @@
  */
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { announceRecheck } from "./recheck-mark";
 import type { RecheckInput, RecheckPhoto } from "@/lib/checks/recheck";
 import { matchCases } from "@/lib/checks/recheck";
 import type { Finding, Verdict } from "@/lib/results/types";
@@ -46,6 +47,13 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** A finding cut to the size the server takes, as the camera page saves it. */
 const fit = (f: Finding): Finding => ({ ...f, detail: f.detail.slice(0, 500), ...(f.area ? { area: clampArea(f.area) } : {}), ...(f.spot ? { spot: clampArea(f.spot) } : {}) });
 
+/** A case's name as the saved check calls it, from what this photo's check called it. */
+const renamed = (name: string | null, now: string[] | undefined, saved: string[]): string | null => {
+  if (name === null) return null;
+  const i = now ? now.indexOf(name) : Number(name) - 1;
+  return saved[i] ?? name;
+};
+
 /**
  * Both new results in the saved check's own order and names, and the picture to draw of them; null when the
  * cases don't match the saved ones.
@@ -83,6 +91,10 @@ function resultFor(photo: RecheckPhoto, check: PhotoCheck): { input: RecheckInpu
     cases: photo.layout ? cases : [],
     scores,
     model: result.damage.model,
+    // Codes named as the saved check names their cases.
+    codes: check.codes ? check.codes.map((c) => ({ ...c, case: renamed(c.case, check.names, names) })) : null,
+    codesNote: check.codesNote?.slice(0, 300) ?? null,
+    codesUnread: (check.codesUnread ?? []).map((u) => ({ ...u, case: renamed(u.case, check.names, names) })),
     alignment: {
       verdict: o?.verdict ?? null,
       summary: (o?.summary ?? "").slice(0, 1500),
@@ -149,11 +161,14 @@ export function RecheckButton({ photos }: { photos: RecheckPhoto[] }) {
       for (const [i, photo] of photos.entries()) {
         if (stop.current) break;
         setAt(i);
+        // Its step in the verification list shows a green border while it is checked.
+        announceRecheck(photo.id);
         done.push(await recheck(photo));
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "The check failed. Try again.");
     }
+    announceRecheck(null);
     setDrawing(null);
     setAt(null);
     setOutcomes(done);
@@ -166,7 +181,7 @@ export function RecheckButton({ photos }: { photos: RecheckPhoto[] }) {
   return (
     <div className="flex flex-col gap-1 text-sm" data-recheck>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => void run()} disabled={at !== null} className="rounded-md border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700">
+        <button type="button" onClick={() => void run()} disabled={at !== null} className="border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700">
           Re-check
         </button>
         {at === null ? (

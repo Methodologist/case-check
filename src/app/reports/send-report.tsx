@@ -41,7 +41,7 @@ export function SendReport({ hours }: { hours: number | null }) {
         type="button"
         onClick={() => void send()}
         disabled={busy}
-        className="rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
+        className="bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
       >
         {busy ? "Sending…" : "Email this report"}
       </button>

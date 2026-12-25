@@ -32,7 +32,7 @@ export function useLineProfiles(signedIn: boolean): LineProfile[] {
 export function PlcBadge({ line, kind, signal }: { line: LineProfile; kind: CheckKind | null; signal: ResultSignal | null }) {
   const p = line.plc;
   return (
-    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-hairline px-3 py-2 text-sm">
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 border border-hairline px-3 py-2 text-sm">
       <span className="font-medium">PLC · {line.line}</span>
       <span className="text-zinc-500">
         {p.controller}, simulated

@@ -7,6 +7,7 @@ import { VerdictBadge } from "@/components/verdict";
 import { withFrom } from "@/lib/back-link";
 import { KIND_LABEL } from "@/lib/format";
 import { getSignedIn } from "@/lib/backend/server";
+import { confirmedOf, fullyConfirmed, partsOf } from "@/lib/checks/confirm";
 import { focusOfCheck } from "@/lib/checks/focus";
 import { type CheckRow, LIST_COLUMNS, pictureUrl } from "@/lib/checks/saved";
 import type { Verdict } from "@/lib/results/types";
@@ -15,7 +16,7 @@ export const metadata: Metadata = { title: "Saved checks" };
 
 const LIMIT = 100;
 
-export default function SavedChecksPage() {
+export default function SavedChecksPage({ searchParams }: PageProps<"/checks">) {
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8">
       <header className="flex flex-col gap-2">
@@ -29,7 +30,7 @@ export default function SavedChecksPage() {
         </p>
       </header>
       <Suspense fallback={<p className="text-zinc-500">Loading saved checks…</p>}>
-        <SavedList />
+        <SavedList searchParams={searchParams} />
       </Suspense>
     </main>
   );
@@ -39,23 +40,54 @@ type ListRow = Pick<CheckRow, "id" | "captured_at" | "kind" | "layer" | "verdict
   /** details.layout and the findings: where the cases and problems are, to frame the picture on them. */
   layout: unknown;
   findings: unknown;
+  checks: unknown;
+  confirmed: unknown;
 };
 
-async function SavedList() {
+async function SavedList({ searchParams }: { searchParams: PageProps<"/checks">["searchParams"] }) {
+  const todo = (await searchParams).todo === "1";
   const user = await getSignedIn();
   if (!user) {
     return (
       <p>
-        <Link href="/login?next=/checks" className="underline">
+        <Link href={todo ? "/login?next=/checks%3Ftodo%3D1" : "/login?next=/checks"} className="underline">
           Sign in
         </Link>{" "}
         to see saved checks.
       </p>
     );
   }
-  const { data, error } = await user.db.from("checks").select(`${LIST_COLUMNS}, findings, layout:details->layout`).order("captured_at", { ascending: false }).limit(LIMIT);
+  let query = user.db.from("checks").select(`${LIST_COLUMNS}, findings, layout:details->layout, checks:details->checks, confirmed`);
+  // Not answered yet: no answer at all. (One with an out-of-date answer shows it on its own page.)
+  if (todo) query = query.is("confirmed", null);
+  const { data, error } = await query.order("captured_at", { ascending: false }).limit(LIMIT);
   if (error) return <p className="text-red-700 dark:text-red-400">The saved checks couldn&apos;t be loaded ({error.message}).</p>;
   const rows = (data ?? []) as ListRow[];
+  const filter = (
+    <nav aria-label="Which checks" className="flex flex-wrap gap-2 text-sm">
+      {[
+        ["/checks", "All", !todo],
+        ["/checks?todo=1", "Not answered yet", todo],
+      ].map(([href, label, here]) => (
+        <Link
+          key={label as string}
+          href={href as string}
+          aria-current={here ? "page" : undefined}
+          className="border border-hairline px-3 py-1 font-mono text-xs uppercase tracking-[0.12em] aria-[current=page]:bg-white/10"
+        >
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+  if (rows.length === 0 && todo) {
+    return (
+      <>
+        {filter}
+        <p className="text-zinc-600 dark:text-zinc-400">Every saved check has an answer. The accuracy figures are on <Link href="/reports" className="underline">Reports</Link>.</p>
+      </>
+    );
+  }
   if (rows.length === 0) {
     return (
       <p className="text-zinc-600 dark:text-zinc-400">
@@ -70,8 +102,9 @@ async function SavedList() {
   const count = (v: Verdict) => rows.filter((r) => r.verdict === v).length;
   return (
     <>
+      {filter}
       <section aria-label="Totals" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Tile label={rows.length === LIMIT ? `Latest ${LIMIT}` : "Saved"} value={rows.length} />
+        <Tile label={rows.length === LIMIT ? `Latest ${LIMIT}` : todo ? "Not answered" : "Saved"} value={rows.length} />
         <Tile label="Passed" value={count("pass")} />
         <Tile label="Needs review" value={count("review")} />
         <Tile label="Failed" value={count("fail")} />
@@ -80,11 +113,11 @@ async function SavedList() {
         {rows.map((r) => (
           <li key={r.id}>
             <Link
-              href={withFrom(`/checks/${r.id}`, "/checks")}
+              href={withFrom(`/checks/${r.id}`, todo ? "/checks?todo=1" : "/checks")}
               className="panel flex h-full flex-col gap-2 p-3 transition hover:border-white/25"
             >
               {(r.overlay_key || r.photo_key) && (
-                <FocusFrame focus={focusOfCheck({ layout: r.layout }, r.findings)} square className="rounded-md bg-zinc-100 dark:bg-zinc-900">
+                <FocusFrame focus={focusOfCheck({ layout: r.layout }, r.findings)} square className="bg-zinc-100 dark:bg-zinc-900">
                   {(cls) => (
                     // A private photo served by our own route: next/image can't fetch it with the session.
                     // eslint-disable-next-line @next/next/no-img-element
@@ -100,6 +133,7 @@ async function SavedList() {
                 </span>
               </span>
               <span className="line-clamp-3 text-sm text-zinc-700 dark:text-zinc-300">{r.summary}</span>
+              {fullyConfirmed(confirmedOf(r.confirmed), partsOf(r.checks, r.verdict)) && <span className="text-xs text-zinc-500">✓ Answered</span>}
             </Link>
           </li>
         ))}

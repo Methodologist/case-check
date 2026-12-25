@@ -36,7 +36,7 @@ export function PalletActions({ id, label, archived, checks }: { id: string; lab
     }
   }
 
-  const button = "rounded-md border border-zinc-300 px-3 py-1 text-sm disabled:opacity-50 dark:border-zinc-700";
+  const button = "border border-zinc-300 px-3 py-1 text-sm disabled:opacity-50 dark:border-zinc-700";
   return (
     <div className="flex flex-col gap-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -55,7 +55,7 @@ export function PalletActions({ id, label, archived, checks }: { id: string; lab
             e.preventDefault();
             if (!busy && deleteConfirmed(typed)) void send("DELETE");
           }}
-          className="flex flex-col gap-2 rounded-md border border-critical p-3"
+          className="flex flex-col gap-2 border border-critical p-3"
         >
           <p>
             Delete <strong>{label}</strong>
@@ -74,9 +74,9 @@ export function PalletActions({ id, label, archived, checks }: { id: string; lab
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              className="w-36 rounded-md border border-zinc-300 bg-transparent px-2 py-1 text-base dark:border-zinc-700"
+              className="w-36 border border-zinc-300 bg-transparent px-2 py-1 text-base dark:border-zinc-700"
             />
-            <button type="submit" disabled={busy || !deleteConfirmed(typed)} className="rounded-md bg-critical px-3 py-1 font-medium text-white disabled:opacity-50">
+            <button type="submit" disabled={busy || !deleteConfirmed(typed)} className="bg-critical px-3 py-1 font-medium text-white disabled:opacity-50">
               {busy ? "Deleting…" : "Delete for good"}
             </button>
             <button

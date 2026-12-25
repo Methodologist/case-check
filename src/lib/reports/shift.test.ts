@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LineCheck, LinePallet } from "../records/types";
-import { buildShiftReport, lastHours, renderShiftReport } from "./shift";
+import { buildShiftReport, byPosition, lastHours, renderShiftReport, timeline } from "./shift";
 
 const check = (id: string, at: string, over: Partial<LineCheck> = {}): LineCheck => ({
   id,
@@ -92,5 +92,61 @@ describe("renderShiftReport", () => {
 describe("lastHours", () => {
   it("ends at the current minute", () => {
     expect(lastHours(8, Date.parse("2026-12-15T14:30:45.000Z"))).toEqual({ from: "2026-12-15T06:30:00.000Z", to: "2026-12-15T14:30:00.000Z" });
+  });
+});
+
+describe("shift report charts", () => {
+  const r = buildShiftReport(checks, pallets, window);
+
+  it("buckets the window by hour, empty hours included", () => {
+    expect(r.timeline.unit).toBe("hour");
+    expect(r.timeline.buckets).toEqual([
+      { start: "2026-12-15T06:00:00.000Z", pass: 1, review: 1, fail: 2 },
+      { start: "2026-12-15T07:00:00.000Z", pass: 0, review: 0, fail: 0 },
+    ]);
+  });
+
+  it("buckets by day past two days, starting on a whole day", () => {
+    const t = timeline(
+      [{ capturedAt: "2026-12-12T23:30:00.000Z", verdict: "fail" }, { capturedAt: "2026-12-14T01:00:00.000Z", verdict: "pass" }],
+      Date.parse("2026-12-12T12:00:00.000Z"),
+      Date.parse("2026-12-15T12:00:00.000Z"),
+    );
+    expect(t.unit).toBe("day");
+    expect(t.buckets.map((b) => [b.start.slice(0, 10), b.pass, b.fail])).toEqual([
+      ["2026-12-12", 0, 1],
+      ["2026-12-13", 0, 0],
+      ["2026-12-14", 1, 0],
+      ["2026-12-15", 0, 0],
+    ]);
+  });
+
+  it("splits by stage into pass, review and fail", () => {
+    expect(r.byStage.find((s) => s.stage === "layer after placing")).toEqual({ stage: "layer after placing", checks: 1, pass: 0, review: 0, fail: 1 });
+  });
+
+  it("lists layers in order, then the sides, leaving out cases and sides saved without one", () => {
+    const at = "2026-12-15T06:00:00.000Z";
+    const rows = byPosition([
+      check("1", at, { kind: "pallet", details: { side: "back" }, verdict: "review" }),
+      check("2", at, { kind: "layer", layer: 2 }),
+      check("3", at, { kind: "pallet", details: { side: "front" } }),
+      check("4", at, { kind: "layer", layer: 1, verdict: "fail" }),
+      check("5", at, { kind: "pallet" }),
+      check("6", at),
+    ]);
+    expect(rows).toEqual([
+      { position: "Layer 1", pass: 0, review: 0, fail: 1 },
+      { position: "Layer 2", pass: 1, review: 0, fail: 0 },
+      { position: "Front", pass: 1, review: 0, fail: 0 },
+      { position: "Back", pass: 0, review: 1, fail: 0 },
+    ]);
+  });
+
+  it("gives each pallet its checks in the order they were taken", () => {
+    expect(r.pallets.find((p) => p.id === "p1")?.marks).toEqual([
+      { id: "a", verdict: "pass", label: "Case" },
+      { id: "b", verdict: "fail", label: "Layer 1" },
+    ]);
   });
 });

@@ -7,9 +7,9 @@ import type { LineProfile } from "@/lib/plc/profile";
 import { Lines } from "./lines";
 import { TwoFactor } from "./two-factor";
 
-const field = "rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
-const button = "rounded-md border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700";
-const primary = "rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50";
+const field = "border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
+const button = "border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700";
+const primary = "bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50";
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...init, headers: { "content-type": "application/json" } });
@@ -302,10 +302,10 @@ function Keys({ initial, needCode }: { initial: AccessKey[]; needCode: boolean }
       </form>
 
       {fresh && (
-        <div role="status" className="flex flex-col gap-2 rounded-md border border-amber-500/50 p-3 text-sm">
+        <div role="status" className="flex flex-col gap-2 border border-amber-500/50 p-3 text-sm">
           <p className="font-medium">Copy this key now. It won&apos;t be shown again.</p>
           <div className="flex flex-wrap items-center gap-2">
-            <code className="break-all rounded bg-zinc-100 px-2 py-1 dark:bg-zinc-900">{fresh}</code>
+            <code className="break-all bg-zinc-100 px-2 py-1 dark:bg-zinc-900">{fresh}</code>
             <button
               type="button"
               className={button}
@@ -327,18 +327,18 @@ function Keys({ initial, needCode }: { initial: AccessKey[]; needCode: boolean }
           With a key, Claude can answer questions such as &ldquo;which pallets had a failed layer today?&rdquo; from your
           real checks. In Claude Code, run:
         </p>
-        <pre className="overflow-x-auto rounded bg-zinc-100 p-3 text-xs dark:bg-zinc-900">{claudeCode}</pre>
+        <pre className="overflow-x-auto bg-zinc-100 p-3 text-xs dark:bg-zinc-900">{claudeCode}</pre>
         <p className="text-zinc-600 dark:text-zinc-400">
           In Claude Desktop, add this to <code>claude_desktop_config.json</code> (Settings, Developer, Edit config) and
           restart it. It needs Node.js installed.
         </p>
-        <pre className="overflow-x-auto rounded bg-zinc-100 p-3 text-xs dark:bg-zinc-900">{desktop}</pre>
+        <pre className="overflow-x-auto bg-zinc-100 p-3 text-xs dark:bg-zinc-900">{desktop}</pre>
         <h3 className="mt-2 font-medium">Read it from other systems</h3>
         <p className="text-zinc-600 dark:text-zinc-400">
           The same key reads the records as JSON or CSV. <code>/api/v1/signal</code> gives the newest check as PASS, HOLD,
           REJECT or IDLE, for a PLC, stack light or reject gate to poll.
         </p>
-        <pre className="overflow-x-auto rounded bg-zinc-100 p-3 text-xs dark:bg-zinc-900">
+        <pre className="overflow-x-auto bg-zinc-100 p-3 text-xs dark:bg-zinc-900">
           {[
             `curl -H "Authorization: Bearer ${shown}" "${origin}/api/v1/checks?verdict=fail&from=2026-12-15T06:00:00Z"`,
             `curl -H "Authorization: Bearer ${shown}" "${origin}/api/v1/checks?format=csv" -o checks.csv`,

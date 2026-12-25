@@ -6,7 +6,7 @@
  * sets what the next photo is; each saved photo moves it on to the next step.
  */
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { VerdictIcon } from "@/components/verdict";
 import type { LinePallet } from "@/lib/records/types";
 import {
@@ -30,6 +30,67 @@ export interface VerifyRun {
 }
 
 const RANK: Record<Verdict, number> = { pass: 0, review: 1, fail: 2 };
+
+/** Seconds before a finished pallet moves on to the next by itself: longer when something was flagged, to retake it. */
+export const AUTO_NEXT_S = { clean: 5, flagged: 10 } as const;
+
+/**
+ * Every step is taken: count down, then finish this pallet and start the next of its session. "Stay" holds it here;
+ * tapping a step to retake unmounts this, and saving the retake starts the count again. Fires once at most.
+ */
+function AutoNext({ seconds, label, busy, onNext }: { seconds: number; label: string; busy: boolean; onNext: () => void }) {
+  const [left, setLeft] = useState(seconds);
+  const [held, setHeld] = useState(false);
+  const [fired, setFired] = useState(false);
+  const latest = useRef({ busy, onNext });
+  useEffect(() => {
+    latest.current = { busy, onNext };
+  });
+  useEffect(() => {
+    if (held || fired) return;
+    const tick = setInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000);
+    const due = setTimeout(() => {
+      setFired(true);
+      if (!latest.current.busy) latest.current.onNext();
+    }, seconds * 1000);
+    return () => {
+      clearInterval(tick);
+      clearTimeout(due);
+    };
+  }, [held, fired, seconds]);
+  const now = () => {
+    setFired(true);
+    onNext();
+  };
+  const go = "mt-1 bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50";
+  if (held || fired)
+    return (
+      <div>
+        <button type="button" onClick={onNext} disabled={busy} className={go}>
+          Finish {label}, start the next
+        </button>
+      </div>
+    );
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="h-1 w-full bg-white/10" aria-hidden>
+        <div className="h-full bg-series-1 transition-[width] duration-1000 ease-linear" style={{ width: `${(left / seconds) * 100}%` }} />
+      </div>
+      <p className="font-mono text-xs uppercase tracking-wider text-zinc-300">
+        <span className="sr-only">Moving on to the next pallet in {seconds} seconds.</span>
+        <span aria-hidden>Next pallet in {left} s</span>
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={now} disabled={busy} className={go}>
+          Start the next now
+        </button>
+        <button type="button" onClick={() => setHeld(true)} className="mt-1 border border-zinc-600 px-3 py-1">
+          Stay on {label}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function startRun(pallet: LinePallet, layers: number, run: number): VerifyRun {
   const steps = verificationSteps(pallet.flow, layers);
@@ -83,7 +144,7 @@ export function VerificationBar({
   const [layers, setLayers] = useState<number | null>(null);
   if (!signedIn || !pallet) return null;
   const name = VERIFICATION_NAME[pallet.flow];
-  const field = "rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
+  const field = "border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
 
   if (!run) {
     const n = layers ?? pallet.layersPlanned ?? DEFAULT_LAYERS;
@@ -117,7 +178,7 @@ export function VerificationBar({
             />
           </label>
           )}
-          <button type="button" onClick={() => onStart(n)} className="rounded-md bg-foreground px-3 py-1 font-medium text-background">
+          <button type="button" onClick={() => onStart(n)} className="bg-foreground px-3 py-1 font-medium text-background">
             Start {name}
           </button>
         </div>
@@ -164,16 +225,26 @@ export function VerificationBar({
               See {pallet.label} in 3D
             </Link>
           </p>
-          <div>
-            <button
-              type="button"
-              onClick={onNext}
-              disabled={busy}
-              className="mt-1 rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
-            >
-              Finish {pallet.label}, start the next
-            </button>
-          </div>
+          {skipped === 0 ? (
+            <AutoNext
+              key={run.run}
+              seconds={worst === "pass" ? AUTO_NEXT_S.clean : AUTO_NEXT_S.flagged}
+              label={pallet.label}
+              busy={busy}
+              onNext={onNext}
+            />
+          ) : (
+            <div>
+              <button
+                type="button"
+                onClick={onNext}
+                disabled={busy}
+                className="mt-1 bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
+              >
+                Finish {pallet.label}, start the next
+              </button>
+            </div>
+          )}
         </div>
       )}
       <ol className="flex flex-wrap gap-1.5">
@@ -187,7 +258,7 @@ export function VerificationBar({
                 onClick={() => onGo(i)}
                 aria-current={current ? "step" : undefined}
                 title={`${stepLabel(s, pallet.flow)}${d ? "" : " (not taken)"}`}
-                className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
+                className={`flex items-center gap-1 border px-2 py-0.5 text-xs ${
                   current ? "border-foreground bg-foreground text-background" : "border-zinc-600 text-zinc-300"
                 }`}
               >
