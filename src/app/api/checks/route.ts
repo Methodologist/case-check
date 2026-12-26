@@ -11,7 +11,7 @@ import { notifyCheck } from "@/lib/alerts/notify";
 import { deletePhotos, photosConfigured, putPhoto, thisPhotoSpace } from "@/lib/backend/photos";
 import { getSignedIn } from "@/lib/backend/server";
 import { siteUrl } from "@/lib/backend/site";
-import { isJpeg, MAX_PHOTO_BYTES, photoKeys, savedCheckInput } from "@/lib/checks/saved";
+import { isJpeg, MAX_PHOTO_BYTES, photoKeys, savedCheckInput, takenAfterFinish } from "@/lib/checks/saved";
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
@@ -48,6 +48,17 @@ export async function POST(request: Request) {
   }
 
   const c = parsed.data;
+  // A finished pallet takes no more photos: one taken after it was finished (a save from an earlier photo,
+  // or another phone still on it) would land in a session that is done. Asked before anything is stored.
+  if (c.palletId) {
+    const { data: p, error: palletError } = await user.db.from("pallets").select("label, closed_at").eq("id", c.palletId).maybeSingle();
+    if (palletError) return json(502, { error: "The pallet couldn't be checked. Try again." });
+    if (!p) return json(404, { error: "That pallet wasn't found. It may have been deleted." });
+    const pallet = p as { label: string; closed_at: string | null };
+    if (takenAfterFinish(c.capturedAt, pallet.closed_at)) {
+      return json(409, { error: `${pallet.label} was finished before this photo was taken, so it wasn't added. Pick the pallet in progress and take it again.` });
+    }
+  }
   const keys = photoKeys(crypto.randomUUID(), thisPhotoSpace());
   const stored: string[] = [];
   try {

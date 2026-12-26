@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { deletableKeys, photoKeys, photoSpace, pictureUrl, pictureVersion, sameStep, type StepOf } from "./saved";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { deletableKeys, FINISH_SLACK_MS, photoKeys, photoSpace, pictureUrl, pictureVersion, sameStep, takenAfterFinish, type StepOf } from "./saved";
 
 describe("photo folders per environment", () => {
   it("gives each named environment its own folder, and none to a local run", () => {
@@ -58,5 +60,59 @@ describe("sameStep", () => {
     expect(sameStep(front, { ...front, side: "back" })).toBe(false);
     expect(sameStep(layer2, front)).toBe(false);
     expect(sameStep({ ...layer2, pallet_id: null }, { ...layer2, pallet_id: null })).toBe(false); // no pallet, no step
+  });
+});
+
+describe("takenAfterFinish", () => {
+  const closed = "2026-12-26T15:00:00.000Z";
+  const at = (ms: number) => new Date(Date.parse(closed) + ms).toISOString();
+
+  it("lets any photo onto a pallet that isn't finished", () => {
+    expect(takenAfterFinish(at(3_600_000), null)).toBe(false);
+  });
+
+  it("keeps a photo taken before the pallet was finished, even if it is saved later", () => {
+    expect(takenAfterFinish(at(-5_000), closed)).toBe(false);
+  });
+
+  it("allows for a phone clock running a little ahead", () => {
+    expect(takenAfterFinish(at(FINISH_SLACK_MS), closed)).toBe(false);
+  });
+
+  it("refuses a photo taken after the pallet was finished", () => {
+    expect(takenAfterFinish(at(FINISH_SLACK_MS + 1), closed)).toBe(true);
+    expect(takenAfterFinish(at(3_600_000), closed)).toBe(true);
+  });
+
+  it("compares times written with an offset", () => {
+    expect(takenAfterFinish("2026-12-26T10:10:00-05:00", closed)).toBe(true);
+    expect(takenAfterFinish("2026-12-26T09:59:00-05:00", closed)).toBe(false);
+  });
+});
+
+/** The database's rule for each picture's name, as the newest migration that sets it writes it. */
+function keyRule(column: "photo_key" | "overlay_key"): RegExp {
+  const dir = join(process.cwd(), "migrations");
+  const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort().reverse();
+  for (const f of files) {
+    const sql = readFileSync(join(dir, f), "utf8");
+    const rules = [...sql.matchAll(new RegExp(`\\b${column}\\b[^~\\n]*~\\s*'([^']+)'`, "g"))];
+    if (rules.length) return new RegExp(rules.at(-1)![1]);
+  }
+  throw new Error(`no rule for ${column} in migrations/`);
+}
+
+describe("picture names the database accepts", () => {
+  it("accepts every name a save or re-check makes, in each environment and none", () => {
+    const photo = keyRule("photo_key"), found = keyRule("overlay_key");
+    for (const env of ["production", "preview", undefined]) {
+      const keys = photoKeys(crypto.randomUUID(), photoSpace(env));
+      expect(keys.photo).toMatch(photo);
+      expect(keys.found).toMatch(found);
+    }
+  });
+  it("still refuses names that aren't a check's picture", () => {
+    expect("production/checks/x/photo.jpg").not.toMatch(keyRule("photo_key"));
+    expect(`../checks/${crypto.randomUUID()}/found.jpg`).not.toMatch(keyRule("overlay_key"));
   });
 });

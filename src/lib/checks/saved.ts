@@ -77,6 +77,19 @@ export const savedCheckInput = z
 
 export type SavedCheckInput = z.infer<typeof savedCheckInput>;
 
+/** How far ahead of the server's clock a phone's may run: a photo stamped this soon after its pallet was finished still counts. */
+export const FINISH_SLACK_MS = 30_000;
+
+/**
+ * Whether a photo was taken after its pallet was finished, so it must not be added: a finished pallet's
+ * photos are a closed record, and a later session of the same pallet is compared with it. A photo taken
+ * before (still saving when the pallet was finished) belongs to it and is kept.
+ */
+export function takenAfterFinish(capturedAt: string, closedAt: string | null): boolean {
+  if (!closedAt) return false;
+  return Date.parse(capturedAt) > Date.parse(closedAt) + FINISH_SLACK_MS;
+}
+
 /** A row of the `checks` table. */
 export interface CheckRow {
   id: string;
