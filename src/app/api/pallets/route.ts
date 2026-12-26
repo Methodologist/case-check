@@ -26,23 +26,35 @@ export async function POST(request: Request) {
   const p = parsed.data;
   let sessionId: string | null = null;
   if (p.continues) {
-    const { data: before, error: findError } = await user.db.from("pallets").select("id, session_id").eq("id", p.continues).maybeSingle();
+    const { data: prior, error: findError } = await user.db.from("pallets").select("id, session_id").eq("id", p.continues).maybeSingle();
     if (findError) return json(502, { error: "The pallet couldn't be started. Try again." });
-    if (!before) return json(400, { error: "The pallet to carry on from isn't there any more." });
-    const b = before as { id: string; session_id: string | null };
+    if (!prior) return json(400, { error: "The pallet to carry on from isn't there any more." });
+    const b = prior as { id: string; session_id: string | null };
     sessionId = b.session_id ?? b.id;
   }
-  // A new session of a saved pallet keeps the cases' size set on it before: the same kind of pallet, the same cases.
-  const { data: sized } = await user.db
+  // The cases' size belongs to the saved pallet (same name, same type): one typed here goes on its earlier sessions
+  // too, and a new session without one keeps the size set before.
+  const { data: earlier, error: listError } = await user.db
     .from("pallets")
-    .select("label, flow, case_length_mm, case_width_mm, case_height_mm")
-    .not("case_length_mm", "is", null)
+    .select("id, label, flow, case_length_mm, case_width_mm, case_height_mm")
     .order("created_at", { ascending: false })
-    .limit(1000);
-  const same = ((sized ?? []) as { label: string; flow: typeof p.flow; case_length_mm: number; case_width_mm: number; case_height_mm: number }[]).find(
-    (k) => savedKey(k) === savedKey(p),
-  );
-  const caseSize = same ? { case_length_mm: same.case_length_mm, case_width_mm: same.case_width_mm, case_height_mm: same.case_height_mm } : {};
+    .limit(5000);
+  if (listError) return json(502, { error: "The pallet couldn't be started. Try again." });
+  type Earlier = { id: string; label: string; flow: typeof p.flow; case_length_mm: number | null; case_width_mm: number | null; case_height_mm: number | null };
+  const same = ((earlier ?? []) as Earlier[]).filter((k) => savedKey(k) === savedKey(p));
+  const before = same.find((k) => k.case_length_mm !== null);
+  const caseSize = p.caseSize
+    ? { case_length_mm: p.caseSize.lengthMm, case_width_mm: p.caseSize.widthMm, case_height_mm: p.caseSize.heightMm }
+    : before
+      ? { case_length_mm: before.case_length_mm, case_width_mm: before.case_width_mm, case_height_mm: before.case_height_mm }
+      : {};
+  if (p.caseSize) {
+    const ids = same.map((k) => k.id);
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await user.db.from("pallets").update(caseSize).in("id", ids.slice(i, i + 100));
+      if (error) return json(502, { error: "The case size couldn't be saved on the earlier sessions. Try again." });
+    }
+  }
   const { data, error } = await user.db
     .from("pallets")
     .insert({ label: p.label, flow: p.flow, layers_planned: p.layersPlanned, cases_wide: p.size?.wide ?? null, cases_deep: p.size?.deep ?? null, ...caseSize, pattern_id: p.patternId, notes: p.notes, session_id: sessionId })

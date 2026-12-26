@@ -4,6 +4,10 @@
  * sends can't make the back link lead off the site.
  */
 const PAGES: [RegExp, string][] = [
+  // The read-only demo's own pages.
+  [/^\/demo\/pallets\/session\/[0-9a-f-]{36}$/i, "Session"],
+  [/^\/demo\/pallets\/[0-9a-f-]{36}$/i, "Pallet"],
+  [/^\/demo$/, "Pallets"],
   [/^\/pallets\/session\/[0-9a-f-]{36}$/i, "Session"],
   [/^\/pallets\/[0-9a-f-]{36}$/i, "Pallet"],
   [/^\/pallets$/, "Pallets"],

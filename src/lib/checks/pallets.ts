@@ -23,6 +23,17 @@ export const CASE_MM = { min: 20, max: 3000 } as const;
 const mm = z.number().int().min(CASE_MM.min).max(CASE_MM.max);
 export const caseSizeInput = z.object({ lengthMm: mm, widthMm: mm, heightMm: mm });
 
+/**
+ * A case size as typed: decimals are fine (a size converted from inches, say) and are saved to the nearest whole
+ * millimetre. `size` is null until all three are typed and in range; `rounded` says a typed decimal was rounded.
+ */
+export function typedCaseSize(length: string, width: string, height: string): { size: CaseSize | null; rounded: boolean } {
+  const whole = (v: string) => (v.trim() === "" ? NaN : Math.round(Number(v)));
+  const size = caseSizeInput.safeParse({ lengthMm: whole(length), widthMm: whole(width), heightMm: whole(height) }).data ?? null;
+  const rounded = [length, width, height].some((v) => v.trim() !== "" && Number.isFinite(Number(v)) && !Number.isInteger(Number(v)));
+  return { size, rounded };
+}
+
 /** "286 × 152 × 222 mm": length across the front × width front to back × height. */
 export const caseSizeLabel = (c: CaseSize): string => `${c.lengthMm} × ${c.widthMm} × ${c.heightMm} mm`;
 
@@ -32,6 +43,8 @@ export const newPalletInput = z.object({
   layersPlanned: high.nullable().default(null),
   /** Null: read it from the photos. */
   size: sizeInput.nullable().default(null),
+  /** The cases' size; null keeps the one already set on a saved pallet of the same name, if any. */
+  caseSize: caseSizeInput.nullable().default(null),
   patternId: z.string().max(60).nullable().default(null),
   notes: z.string().max(500).nullable().default(null),
   /** A pallet whose session this one carries on; null starts a new session. */
@@ -79,6 +92,8 @@ export interface SavedPallet<P extends LinePallet = LinePallet> {
   patternId: string | null;
   /** The size set on it (on its newest pallet that has one), or null. */
   size: PalletSize | null;
+  /** Its cases' size (on its newest pallet that has one), or null. */
+  caseSize: CaseSize | null;
   /** Every pallet of that name, newest first; sessionsOf groups them. */
   pallets: P[];
   /** The one still in progress, if any (the newest). */
@@ -98,6 +113,7 @@ export function savedPallets<P extends LinePallet>(pallets: readonly P[]): Saved
       g.pallets.push(p);
       if (!g.open && !p.finishedAt) g.open = p;
       g.size ??= p.size;
+      g.caseSize ??= p.caseSize ?? null;
     } else {
       groups.set(key, {
         key,
@@ -106,6 +122,7 @@ export function savedPallets<P extends LinePallet>(pallets: readonly P[]): Saved
         layersPlanned: p.layersPlanned,
         patternId: p.patternId,
         size: p.size,
+        caseSize: p.caseSize ?? null,
         pallets: [p],
         open: p.finishedAt ? null : p,
         lastUsed: p.startedAt,

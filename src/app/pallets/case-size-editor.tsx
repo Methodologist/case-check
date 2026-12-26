@@ -7,8 +7,9 @@
  */
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CASE_MM, caseSizeInput, caseSizeLabel } from "@/lib/checks/pallets";
+import { caseSizeLabel, typedCaseSize } from "@/lib/checks/pallets";
 import type { CaseSize } from "@/lib/records/types";
+import { CaseSizeFields, type CaseSizeText, EMPTY_CASE_SIZE } from "./case-size-fields";
 
 const field = "w-20 border border-zinc-300 bg-transparent px-2 py-0.5 text-base dark:border-zinc-700";
 
@@ -22,15 +23,11 @@ interface Props {
 export function CaseSizeEditor({ id, name, caseSize }: Props) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
-  const [length, setLength] = useState("");
-  const [width, setWidth] = useState("");
-  const [height, setHeight] = useState("");
+  const [text, setText] = useState<CaseSizeText>(EMPTY_CASE_SIZE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Decimals are fine to type (a size converted from inches, say): saved to the nearest whole millimetre.
-  const whole = (v: string) => (v.trim() === "" ? NaN : Math.round(Number(v)));
-  const typed = caseSizeInput.safeParse({ lengthMm: whole(length), widthMm: whole(width), heightMm: whole(height) });
-  const rounded = [length, width, height].some((v) => v.trim() !== "" && Number.isFinite(Number(v)) && !Number.isInteger(Number(v)));
+  const { size: typed, rounded } = typedCaseSize(text.length, text.width, text.height);
 
   async function save(value: CaseSize | null) {
     setBusy(true);
@@ -57,9 +54,7 @@ export function CaseSizeEditor({ id, name, caseSize }: Props) {
           type="button"
           aria-label={`${caseSize ? "Change" : "Set"} the case size of ${name}`}
           onClick={() => {
-            setLength(caseSize ? String(caseSize.lengthMm) : "");
-            setWidth(caseSize ? String(caseSize.widthMm) : "");
-            setHeight(caseSize ? String(caseSize.heightMm) : "");
+            setText(caseSize ? { length: String(caseSize.lengthMm), width: String(caseSize.widthMm), height: String(caseSize.heightMm) } : EMPTY_CASE_SIZE);
             setError(null);
             setEditing(true);
           }}
@@ -75,34 +70,11 @@ export function CaseSizeEditor({ id, name, caseSize }: Props) {
       className="flex max-w-[calc(100vw-4rem)] flex-wrap items-center gap-2 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
-        if (typed.success) void save(typed.data);
+        if (typed) void save(typed);
       }}
     >
-      {(
-        [
-          ["Length", length, setLength],
-          ["Width", width, setWidth],
-          ["Height", height, setHeight],
-        ] as const
-      ).map(([text, value, set], i) => (
-        <label key={text} className="flex items-center gap-1">
-          {text}
-          <input
-            type="number"
-            inputMode="decimal"
-            min={CASE_MM.min}
-            max={CASE_MM.max}
-            step="any"
-            required
-            autoFocus={i === 0}
-            value={value}
-            onChange={(e) => set(e.target.value)}
-            className={field}
-          />
-          mm
-        </label>
-      ))}
-      <button type="submit" disabled={busy || !typed.success} className="bg-foreground px-3 py-0.5 font-medium text-background disabled:opacity-50">
+      <CaseSizeFields value={text} onChange={setText} autoFocus className={field} />
+      <button type="submit" disabled={busy || !typed} className="bg-foreground px-3 py-0.5 font-medium text-background disabled:opacity-50">
         Save case size
       </button>
       <button type="button" disabled={busy} onClick={() => setEditing(false)} className="text-zinc-500 underline">
@@ -121,7 +93,7 @@ export function CaseSizeEditor({ id, name, caseSize }: Props) {
       <p className="basis-full text-zinc-500">
         Millimetres, as each case sits on the pallet: height is the side standing up. If the photos show the cases standing another way, the note under
         the 3D view says which order to type. For every session of {name}.
-        {rounded && typed.success ? ` Saved to the nearest millimetre: ${caseSizeLabel(typed.data)}.` : ""}
+        {rounded && typed ? ` Saved to the nearest millimetre: ${caseSizeLabel(typed)}.` : ""}
       </p>
     </form>
   );

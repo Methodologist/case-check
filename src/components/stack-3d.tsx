@@ -12,6 +12,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { withFrom } from "@/lib/back-link";
+import { linkFor, isDemoPath } from "@/lib/demo-paths";
 import { HEAT } from "@/lib/records/marks";
 import { PALLET, type Pick, type Scene, type ScenePatch, type SceneBox, type Tone } from "@/lib/records/stack-scene";
 
@@ -693,7 +694,7 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
               ))}
             </ul>
             {picked.pick.href && (
-              <Link href={withFrom(picked.pick.href, here)} className="underline">
+              <Link href={withFrom(linkFor(isDemoPath(here))(picked.pick.href), here)} className="underline">
                 Open this photo
               </Link>
             )}

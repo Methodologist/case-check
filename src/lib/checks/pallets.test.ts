@@ -110,3 +110,33 @@ describe("case size", () => {
     expect(caseSizeLabel({ lengthMm: 286, widthMm: 152, heightMm: 222 })).toBe("286 × 152 × 222 mm");
   });
 });
+
+import { newPalletInput, typedCaseSize } from "./pallets";
+
+describe("case size when starting a pallet", () => {
+  it("is taken with a new pallet, in whole millimetres, and is optional for other callers", () => {
+    const base = { label: "Line A", flow: "build" };
+    expect(newPalletInput.parse({ ...base, caseSize: { lengthMm: 286, widthMm: 222, heightMm: 152 } }).caseSize).toEqual({ lengthMm: 286, widthMm: 222, heightMm: 152 });
+    expect(newPalletInput.parse(base).caseSize).toBeNull();
+    expect(newPalletInput.safeParse({ ...base, caseSize: { lengthMm: 286, widthMm: 222 } }).success).toBe(false);
+  });
+
+  it("rounds typed decimals and waits for all three sides", () => {
+    expect(typedCaseSize("285.75", "222.25", "152.4")).toEqual({ size: { lengthMm: 286, widthMm: 222, heightMm: 152 }, rounded: true });
+    expect(typedCaseSize("286", "222", "152")).toEqual({ size: { lengthMm: 286, widthMm: 222, heightMm: 152 }, rounded: false });
+    expect(typedCaseSize("286", "", "152").size).toBeNull();
+    expect(typedCaseSize("286", "222", "5").size).toBeNull();
+  });
+
+  it("carries a saved pallet's case size from its newest session that has one", () => {
+    const at = (id: string, label: string, startedAt: string, caseSize: LinePallet["caseSize"]): LinePallet => ({
+      id, label, flow: "build", patternId: null, layersPlanned: 3, size: null, caseSize, startedAt, finishedAt: startedAt, archivedAt: null, sessionId: null,
+    });
+    const [g] = savedPallets([
+      at("1", "Line A-1220-1800", "2026-12-20T18:00:00Z", null),
+      at("2", "Line A-1219-1800", "2026-12-19T18:00:00Z", { lengthMm: 286, widthMm: 222, heightMm: 152 }),
+    ]);
+    expect(g.caseSize).toEqual({ lengthMm: 286, widthMm: 222, heightMm: 152 });
+    expect(savedPallets([at("3", "Line B-1220-1800", "2026-12-20T18:00:00Z", undefined)])[0].caseSize).toBeNull();
+  });
+});

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { isDemoPath } from "@/lib/demo-paths";
 
 type Item = { href: string; label: string };
 
@@ -17,7 +18,14 @@ export function NavItems({ items, path = null }: { items: readonly Item[]; path?
   });
 }
 
+/** In the read-only demo, only what a visitor can open there. */
+const DEMO_NAV: readonly Item[] = [
+  { href: "/demo", label: "Pallets" },
+  { href: "/how-it-works", label: "How it works" },
+];
+
 /** The links with the current page marked: reads the URL, so it sits in a Suspense with NavItems as its fallback. */
 export function NavLinks({ items }: { items: readonly Item[] }) {
-  return <NavItems items={items} path={usePathname()} />;
+  const path = usePathname();
+  return <NavItems items={isDemoPath(path) ? DEMO_NAV : items} path={path} />;
 }

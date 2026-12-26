@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { defaultLabel, FLOW_LABEL, MAX_ACROSS, nextLabel, savedKey, savedPallets, sessionKey, sessionsOf, sizeInput, sizeLabel } from "@/lib/checks/pallets";
-import type { Flow, LinePallet, PalletSize } from "@/lib/records/types";
+import { caseSizeLabel, defaultLabel, FLOW_LABEL, nextLabel, savedKey, savedPallets, sessionKey, sessionsOf, sizeLabel, typedCaseSize } from "@/lib/checks/pallets";
+import type { CaseSize, Flow, LinePallet, PalletSize } from "@/lib/records/types";
+import { CaseSizeFields, type CaseSizeText, EMPTY_CASE_SIZE } from "@/app/pallets/case-size-fields";
 import { stageOf } from "@/lib/records/types";
 import type { CheckKind } from "@/lib/results/types";
 import { DEFAULT_LAYERS } from "@/lib/records/verification";
@@ -15,7 +16,16 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** Remembered on this device, so a mounted phone keeps its pallet across reloads. */
 const STORE_KEY = "case-check.pallet";
 
-type NewPallet = { label: string; flow: Flow; layersPlanned: number | null; size: PalletSize | null; patternId?: string | null; continues?: string };
+type NewPallet = {
+  label: string;
+  flow: Flow;
+  layersPlanned: number | null;
+  size: PalletSize | null;
+  /** Null keeps the case size already set on a saved pallet of the same name. */
+  caseSize?: CaseSize | null;
+  patternId?: string | null;
+  continues?: string;
+};
 
 export interface PalletsApi {
   pallets: LinePallet[] | null;
@@ -67,7 +77,15 @@ export function usePallets(signedIn: boolean, onChange: (p: LinePallet | null) =
     const res = await fetch("/api/pallets", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ label: p.label, flow: p.flow, layersPlanned: p.layersPlanned, size: p.size, patternId: p.patternId ?? null, continues: p.continues ?? null }),
+      body: JSON.stringify({
+        label: p.label,
+        flow: p.flow,
+        layersPlanned: p.layersPlanned,
+        size: p.size,
+        caseSize: p.caseSize ?? null,
+        patternId: p.patternId ?? null,
+        continues: p.continues ?? null,
+      }),
     });
     const body = (await res.json().catch(() => ({}))) as { pallet?: LinePallet; error?: string };
     if (!res.ok || !body.pallet) throw new Error(body.error ?? `The server answered ${res.status}.`);
@@ -136,8 +154,8 @@ export function PalletPicker({
   const [flow, setFlow] = useState<Flow>("build");
   const [label, setLabel] = useState("");
   const [layers, setLayers] = useState(DEFAULT_LAYERS);
-  const [wide, setWide] = useState("");
-  const [deep, setDeep] = useState("");
+  /** The cases' size as typed, in millimetres: asked for a new pallet, and for a saved one that has none yet. */
+  const [caseText, setCaseText] = useState<CaseSizeText>(EMPTY_CASE_SIZE);
   /** A saved pallet picked that has none in progress yet. */
   const [picked, setPicked] = useState<string | null>(null);
   const { pallets, busy, error, choose, start, finishAndNext } = api;
@@ -154,13 +172,19 @@ export function PalletPicker({
   }
 
   const saved = savedPallets(pallets ?? []);
-  // Both or neither: with neither, the size is read from the layer photos.
-  const size = sizeInput.safeParse({ wide: Number(wide), deep: Number(deep) }).data ?? null;
-  const sizeOk = size !== null || (!wide && !deep);
+  // How many cases long and wide is read from the layer photos; the cases' own size is typed in.
+  const { size: caseSize, rounded } = typedCaseSize(caseText.length, caseText.width, caseText.height);
+  const caseNote = (
+    <p className="basis-full text-zinc-500">
+      Case size in millimetres, as each case sits on the pallet: length across the front, width front to back, height standing up.
+      {rounded && caseSize ? ` Saved to the nearest millimetre: ${caseSizeLabel(caseSize)}.` : ""}
+    </p>
+  );
   // The saved pallet in use: the one the current pallet belongs to, or one picked with none open yet.
   const group = pallet ? saved.find((g) => g.pallets.some((p) => p.id === pallet.id)) : saved.find((g) => g.key === picked);
   const run = group && pallet ? sessionsOf(group.pallets).find((x) => x.id === sessionKey(pallet)) : undefined;
   const field = "border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900";
+  const mmField = `${field} w-20`;
   const button = "border border-zinc-300 px-3 py-1 disabled:opacity-50 dark:border-zinc-700";
   const time = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   return (
@@ -224,16 +248,32 @@ export function PalletPicker({
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void start({ label: nextLabel(group.name, group.flow), flow: group.flow, layersPlanned: group.layersPlanned, size: group.size, patternId: group.patternId })
-              }
-              className="bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
-            >
-              Start a session of {group.name}
-            </button>
+            <>
+              {group.caseSize ? (
+                <span className="text-zinc-500">Cases {caseSizeLabel(group.caseSize)}</span>
+              ) : (
+                <CaseSizeFields value={caseText} onChange={setCaseText} className={mmField} />
+              )}
+              <button
+                type="button"
+                disabled={busy || (!group.caseSize && !caseSize)}
+                onClick={async () => {
+                  const made = await start({
+                    label: nextLabel(group.name, group.flow),
+                    flow: group.flow,
+                    layersPlanned: group.layersPlanned,
+                    size: group.size,
+                    caseSize: group.caseSize ? null : caseSize,
+                    patternId: group.patternId,
+                  });
+                  if (made) setCaseText(EMPTY_CASE_SIZE);
+                }}
+                className="bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
+              >
+                Start a session of {group.name}
+              </button>
+              {!group.caseSize && caseNote}
+            </>
           )}
           <Link href={`/pallets?name=${encodeURIComponent(group.key)}`} className="text-zinc-400 underline">
             Past sessions
@@ -256,19 +296,8 @@ export function PalletPicker({
             onChange={(e) => setLabel(e.target.value)}
             className={`${field} w-56`}
           />
-          {(
-            [
-              ["Length", wide, setWide],
-              ["Width", deep, setDeep],
-            ] as const
-          ).map(([text, value, set]) => (
-            <label key={text} className="flex items-center gap-1">
-              {text}
-              <input type="number" inputMode="numeric" min={1} max={MAX_ACROSS} value={value} onChange={(e) => set(e.target.value)} className={`${field} w-16`} />
-            </label>
-          ))}
           <label className="flex items-center gap-1">
-            Height (layers)
+            Layers
             <input
               type="number"
               min={1}
@@ -281,19 +310,22 @@ export function PalletPicker({
               className={`${field} w-16`}
             />
           </label>
+          <div className="flex basis-full flex-wrap items-center gap-2">
+            <CaseSizeFields value={caseText} onChange={setCaseText} className={mmField} />
+          </div>
           <button
             type="button"
             onClick={async () => {
               // A typed name gets a timestamp too, so the same name can be used for pallet after pallet.
-              const made = await start({ label: label.trim() ? nextLabel(label.trim(), flow) : defaultLabel(flow), flow, layersPlanned: layers, size });
+              if (!caseSize) return;
+              const made = await start({ label: label.trim() ? nextLabel(label.trim(), flow) : defaultLabel(flow), flow, layersPlanned: layers, size: null, caseSize });
               if (made) {
                 setAdding(false);
                 setLabel("");
-                setWide("");
-                setDeep("");
+                setCaseText(EMPTY_CASE_SIZE);
               }
             }}
-            disabled={busy || !sizeOk}
+            disabled={busy || !caseSize}
             className="bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50"
           >
             Save and start the first session
@@ -301,9 +333,10 @@ export function PalletPicker({
           <button type="button" onClick={() => setAdding(false)} className="text-zinc-500 underline">
             Cancel
           </button>
+          {caseNote}
           <p className="basis-full text-zinc-500">
-            In cases: length across the front, width front to back, height in layers. Leave length and width empty to have them read from
-            the layer photos.
+            How many cases long and wide each layer is, is read from the layer photos. Layers is how many the pallet will have, so the
+            camera knows when it is complete.
           </p>
         </div>
       )}

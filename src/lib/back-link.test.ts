@@ -23,3 +23,13 @@ describe("backFrom", () => {
     expect(backFrom(new URL(link, "https://x.test").searchParams.get("from"))?.href).toBe("/pallets?flow=build");
   });
 });
+
+describe("backFrom in the demo", () => {
+  it("goes back to the demo's own pages", () => {
+    const id = "0b9fdd52-2764-4d0c-870b-41a0e4a1f2c3";
+    expect(backFrom(`/demo/pallets/${id}`)).toEqual({ href: `/demo/pallets/${id}`, label: "Pallet" });
+    expect(backFrom(`/demo/pallets/session/${id}`)).toEqual({ href: `/demo/pallets/session/${id}`, label: "Session" });
+    expect(backFrom("/demo")).toEqual({ href: "/demo", label: "Pallets" });
+    expect(backFrom("/demo/settings")).toBeNull();
+  });
+});
