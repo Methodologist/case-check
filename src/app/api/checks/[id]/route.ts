@@ -11,7 +11,7 @@
  *   picture optional: "damage only" when that picture leaves the alignment out
  * The photo itself never changes. As the signed-in user: someone else's check is not found.
  */
-import { deletePhotos, putPhoto } from "@/lib/backend/photos";
+import { deletePhotos, putPhoto, thisPhotoSpace } from "@/lib/backend/photos";
 import { getSignedIn } from "@/lib/backend/server";
 import { applyRecheck, recheckInput } from "@/lib/checks/recheck";
 import { isJpeg, MAX_PHOTO_BYTES, photoKeys, sameStep, type CheckRow, type StepOf } from "@/lib/checks/saved";
@@ -79,7 +79,7 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/checks/[id
   if (!next) return json(409, { error: "The cases found don't match the saved ones." });
 
   // A new picture gets a new name, so the row never points at a half-replaced one.
-  const key = found ? photoKeys(crypto.randomUUID()).found : null;
+  const key = found ? photoKeys(crypto.randomUUID(), thisPhotoSpace()).found : null;
   if (key && found) {
     try {
       await putPhoto(key, found);

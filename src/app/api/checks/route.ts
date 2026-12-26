@@ -8,7 +8,7 @@
  * contacts (see lib/alerts); the answer says what happened: {"id", "alert"}.
  */
 import { notifyCheck } from "@/lib/alerts/notify";
-import { deletePhotos, photosConfigured, putPhoto } from "@/lib/backend/photos";
+import { deletePhotos, photosConfigured, putPhoto, thisPhotoSpace } from "@/lib/backend/photos";
 import { getSignedIn } from "@/lib/backend/server";
 import { siteUrl } from "@/lib/backend/site";
 import { isJpeg, MAX_PHOTO_BYTES, photoKeys, savedCheckInput } from "@/lib/checks/saved";
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
   }
 
   const c = parsed.data;
-  const keys = photoKeys(crypto.randomUUID());
+  const keys = photoKeys(crypto.randomUUID(), thisPhotoSpace());
   const stored: string[] = [];
   try {
     await putPhoto(keys.photo, photo);

@@ -7,7 +7,7 @@ import { LocalTime } from "@/components/local-time";
 import { listPallets } from "@/lib/assistant/tools";
 import type { Viewer } from "@/lib/backend/viewer";
 import { caseSizeLabel, FLOW_LABEL, savedKey, sessionsOf, sizeLabel, type PalletSession, type SavedPallet } from "@/lib/checks/pallets";
-import { palletsBySize, palletSizes, palletTypes } from "@/lib/records/pallet-types";
+import { flowsByRecent, palletsBySize, palletSizes, palletTypes } from "@/lib/records/pallet-types";
 import { FLOWS, type Flow, type LineCheck } from "@/lib/records/types";
 import { CaseSizeEditor } from "./case-size-editor";
 import { Counts, plural, SizeCard } from "./size-card";
@@ -35,8 +35,8 @@ export async function PalletsView({ viewer, sp }: { viewer: Viewer; sp: Search }
   const checks = [...layers, ...sides];
   const { loose } = palletTypes(pallets, checks);
   // Palletizing and depalletizing are different cells with different problems, so each has its own models and
-  // lists; the default view shows both, under their own headings.
-  const flows: Flow[] = (flow ? [flow] : [...FLOWS]).filter((f) => pallets.some((p) => p.flow === f));
+  // lists; the default view shows both, under their own headings, the one worked on most recently first.
+  const flows = flowsByRecent(flow ? [flow] : FLOWS, pallets, checks);
   const headed = !flow && !only;
   return (
     <section aria-labelledby="types" className="flex flex-col gap-4">

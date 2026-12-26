@@ -9,7 +9,7 @@ import { savedKey, savedPallets, sessionKey, type SavedPallet } from "../checks/
 import type { FindingCode } from "../results/types";
 import { commonGrid, hotspots, newestPhotos, type Grid, type Hotspots, type NewestPhoto, type StackView, type ZoneCount } from "./stack";
 import { layerZoneName, sideZoneName } from "./stack-scene";
-import type { CaseSize, LineCheck, LinePallet, PalletSize } from "./types";
+import type { CaseSize, Flow, LineCheck, LinePallet, PalletSize } from "./types";
 import { FACE_LABEL, FACES } from "./verification";
 
 export interface TroubleSpot {
@@ -36,6 +36,8 @@ export interface PalletType {
   pallets: number;
   sessions: number;
   photos: number;
+  /** When its newest photo was taken (ISO): the size worked on most recently comes first. */
+  latest: string;
   pass: number;
   review: number;
   fail: number;
@@ -118,6 +120,22 @@ export function palletSizes(pallets: readonly LinePallet[], checks: readonly Lin
 }
 
 /**
+ * The kinds of cell (palletizing, depalletizing) that have pallets, the one worked on most recently first: by the newest
+ * photo of its pallets or the newest pallet started, whichever is later. Archived pallets don't make a kind recent, but
+ * a kind with only archived pallets is still listed, last. A tie keeps the order given.
+ */
+export function flowsByRecent(flows: readonly Flow[], pallets: readonly LinePallet[], checks: readonly LineCheck[]): Flow[] {
+  const flowOf = new Map(pallets.filter((p) => !p.archivedAt).map((p) => [p.id, p.flow]));
+  const latest = new Map<Flow, string>();
+  const seen = (f: Flow | undefined, at: string) => {
+    if (f && at > (latest.get(f) ?? "")) latest.set(f, at);
+  };
+  for (const p of pallets) if (!p.archivedAt) seen(p.flow, p.startedAt);
+  for (const c of checks) if (c.palletId) seen(flowOf.get(c.palletId), c.capturedAt);
+  return flows.filter((f) => pallets.some((p) => p.flow === f)).toSorted((a, b) => (latest.get(b) ?? "").localeCompare(latest.get(a) ?? ""));
+}
+
+/**
  * The saved pallets under each size's key (PalletType.key), for a list beside its model.
  * A pallet with no photos yet is listed too, so a key here may have no PalletType. Archived ones are left out.
  */
@@ -127,7 +145,8 @@ export function palletsBySize<P extends LinePallet>(pallets: readonly P[], sizes
 }
 
 /**
- * One group per pallet size, the most used first; pallets whose size isn't known yet come last.
+ * One group per pallet size, the one with the newest photo first (the pallet worked on most recently); pallets whose size
+ * isn't known yet come last.
  * `loose` counts photos saved without a pallet: nothing says what size of pallet they are from, so
  * they are in no group.
  */
@@ -170,6 +189,7 @@ export function palletTypes(
         pallets: counted.size,
         sessions: sessions.size,
         photos: photos.length,
+        latest: photos.reduce((a, n) => (n.check.capturedAt > a ? n.check.capturedAt : a), ""),
         pass: verdicts("pass"),
         review: verdicts("review"),
         fail: verdicts("fail"),
@@ -179,6 +199,6 @@ export function palletTypes(
         worst: troubleSpots(map),
       };
     })
-    .toSorted((a, b) => Number(!a.grid) - Number(!b.grid) || b.pallets - a.pallets || b.photos - a.photos || a.key.localeCompare(b.key));
+    .toSorted((a, b) => Number(!a.grid) - Number(!b.grid) || b.latest.localeCompare(a.latest) || b.pallets - a.pallets || a.key.localeCompare(b.key));
   return { types, loose };
 }

@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { pictureUrl, pictureVersion, sameStep, type StepOf } from "./saved";
+import { deletableKeys, photoKeys, photoSpace, pictureUrl, pictureVersion, sameStep, type StepOf } from "./saved";
+
+describe("photo folders per environment", () => {
+  it("gives each named environment its own folder, and none to a local run", () => {
+    expect(photoSpace("preview")).toBe("preview/");
+    expect(photoSpace("production")).toBe("production/");
+    expect(photoSpace(undefined)).toBe("");
+    expect(photoSpace("")).toBe("");
+    expect(photoSpace("../x")).toBe("");
+  });
+  it("saves a check's pictures inside the folder", () => {
+    expect(photoKeys("abc", "preview/")).toEqual({ photo: "preview/checks/abc/photo.jpg", found: "preview/checks/abc/found.jpg" });
+    expect(photoKeys("abc")).toEqual({ photo: "checks/abc/photo.jpg", found: "checks/abc/found.jpg" });
+  });
+  it("deletes only its own files, never shared ones or the other environment's", () => {
+    const keys = ["checks/old/found.jpg", "preview/checks/a/found.jpg", "production/checks/b/found.jpg"];
+    expect(deletableKeys(keys, "production/")).toEqual(["production/checks/b/found.jpg"]);
+    expect(deletableKeys(keys, "preview/")).toEqual(["preview/checks/a/found.jpg"]);
+    expect(deletableKeys(keys, "")).toEqual(keys);
+  });
+});
 
 const ID = "8b67316f-eea8-48b6-86be-3bea7205157d";
 

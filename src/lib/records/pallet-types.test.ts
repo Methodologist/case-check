@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Finding } from "../results/types";
-import { palletSizes, palletsBySize, palletTypes as grouped } from "./pallet-types";
+import { flowsByRecent, palletSizes, palletsBySize, palletTypes as grouped } from "./pallet-types";
 import { hotspotScene } from "./stack-scene";
 import type { LineCheck, LinePallet } from "./types";
 
@@ -11,7 +11,8 @@ const check = (over: Partial<LineCheck>): LineCheck => ({
   id: `c${++n}`,
   kind: "layer",
   verdict: "pass",
-  capturedAt: `2026-12-20T10:${String(n % 60).padStart(2, "0")}:00Z`,
+  // A minute after the one before, so the newest check is always the last made.
+  capturedAt: new Date(Date.UTC(2026, 11, 20, 10) + n * 60_000).toISOString(),
   palletId: "A",
   layer: 1,
   summary: "",
@@ -51,6 +52,27 @@ const layer = (cols: number, rows: number, bad = -1) => ({
 });
 const shifted: Finding = { code: "case_shifted", verdict: "fail", detail: "A gap" };
 
+describe("flowsByRecent", () => {
+  const FLOWS = ["build", "breakdown"] as const;
+  const at = (h: number) => `2026-12-25T${String(h).padStart(2, "0")}:00:00Z`;
+  const built = pallet("A", "Built", { startedAt: at(8) });
+  const broken = pallet("B", "Broken", { flow: "breakdown", startedAt: at(9) });
+
+  it("puts the kind of cell with the newest photo first", () => {
+    expect(flowsByRecent(FLOWS, [built, broken], [check({ palletId: "A", capturedAt: at(12) }), check({ palletId: "B", capturedAt: at(10) })])).toEqual(["build", "breakdown"]);
+    expect(flowsByRecent(FLOWS, [built, broken], [check({ palletId: "A", capturedAt: at(10) }), check({ palletId: "B", capturedAt: at(12) })])).toEqual(["breakdown", "build"]);
+  });
+  it("counts a pallet just started, before its first photo", () => {
+    const fresh = pallet("C", "Fresh", { flow: "breakdown", startedAt: at(13) });
+    expect(flowsByRecent(FLOWS, [built, broken, fresh], [check({ palletId: "A", capturedAt: at(12) })])).toEqual(["breakdown", "build"]);
+  });
+  it("lists only kinds that have pallets, and doesn't let archived ones make a kind recent", () => {
+    expect(flowsByRecent(FLOWS, [built], [])).toEqual(["build"]);
+    const old = pallet("D", "Old", { flow: "breakdown", startedAt: at(20), archivedAt: at(21) });
+    expect(flowsByRecent(FLOWS, [built, old], [check({ palletId: "D", capturedAt: at(22) })])).toEqual(["build", "breakdown"]);
+  });
+});
+
 describe("palletTypes", () => {
   it("gives each layout its own map and numbers, across saved pallets and sessions", () => {
     const pallets = [pallet("A", "Cereal-1220-0900"), pallet("B", "Cereal-1220-1000"), pallet("C", "Soup-1220-1100"), pallet("D", "Paper-1220-1200")];
@@ -60,11 +82,12 @@ describe("palletTypes", () => {
       check({ palletId: "C", details: layer(2, 2) }),
       check({ palletId: "D", details: layer(3, 2) }),
     ]);
+    // The 3 x 2 pallet's photo is the newest, so its size comes first.
     expect(types.map((t) => [t.key, t.pallets, t.photos])).toEqual([
-      ["2x2x2", 3, 3],
       ["3x2x2", 1, 1],
+      ["2x2x2", 3, 3],
     ]);
-    const [two, three] = types;
+    const [three, two] = types;
     expect(two).toMatchObject({ pass: 1, review: 0, fail: 2, alignment: 1, damage: 1, missing: 0 });
     // The same corner on two sessions, out of three.
     expect(two.worst).toEqual([{ code: "1-4", place: "Layer 1, front right", problems: 2, checks: 3 }]);
@@ -97,6 +120,39 @@ describe("palletTypes", () => {
     expect(types.map((t) => [t.key, t.pallets, t.review])).toEqual([
       ["2x2x2", 1, 0],
       ["unknown", 2, 1],
+    ]);
+  });
+
+  it("puts the size worked on most recently first, however many pallets the others have", () => {
+    const pallets = [pallet("A", "Big-1"), pallet("B", "Big-2"), pallet("C", "Big-3"), pallet("D", "New-1")];
+    const at = (h: number) => `2026-12-25T${String(h).padStart(2, "0")}:00:00Z`;
+    const checks = [
+      check({ palletId: "A", details: layer(2, 3), capturedAt: at(8) }),
+      check({ palletId: "B", details: layer(2, 3), capturedAt: at(9) }),
+      check({ palletId: "C", details: layer(2, 3), capturedAt: at(10) }),
+      check({ palletId: "D", details: layer(2, 2), capturedAt: at(20) }),
+    ];
+    const types = palletTypes(pallets, checks);
+    expect(types.map((t) => [t.key, t.pallets, t.latest])).toEqual([
+      ["2x2x2", 1, at(20)],
+      ["2x3x2", 3, at(10)],
+    ]);
+    // A new photo on an older size brings it back to the top.
+    const again = palletTypes(pallets, [...checks, check({ palletId: "A", layer: 2, details: layer(2, 3), capturedAt: at(21) })]);
+    expect(again.map((t) => t.key)).toEqual(["2x3x2", "2x2x2"]);
+  });
+
+  it("within one pallet size, puts the case size worked on most recently first", () => {
+    const small = { lengthMm: 200, widthMm: 150, heightMm: 100 }, big = { lengthMm: 400, widthMm: 300, heightMm: 250 };
+    const pallets = [pallet("A", "Big-1", { caseSize: big }), pallet("B", "Big-2", { caseSize: big }), pallet("C", "Small-1", { caseSize: small })];
+    const types = palletTypes(pallets, [
+      check({ palletId: "A", details: layer(2, 2), capturedAt: "2026-12-25T08:00:00Z" }),
+      check({ palletId: "B", details: layer(2, 2), capturedAt: "2026-12-25T09:00:00Z" }),
+      check({ palletId: "C", details: layer(2, 2), capturedAt: "2026-12-25T20:00:00Z" }),
+    ]);
+    expect(types.map((t) => [t.key, t.pallets])).toEqual([
+      ["2x2x2@200x150x100", 1],
+      ["2x2x2@400x300x250", 2],
     ]);
   });
 
@@ -172,12 +228,12 @@ describe("palletTypes", () => {
       check({ palletId: "A", layer: 2, details: layer(2, 2) }),
       check({ palletId: "B", layer: 1, details: layer(2, 2) }),
     ]);
-    expect(types.map((t) => [t.key, t.layers, t.pallets])).toEqual([
+    expect(types.map((t) => [t.key, t.layers, t.pallets]).toSorted()).toEqual([
       ["2x2x2", 2, 1],
       ["2x2x3", 3, 1],
     ]);
     // The layers nobody photographed are still drawn, as not captured.
-    expect(types[1].map.layers.map((l) => [l.photos, l.zones.length])).toEqual([[1, 2], [0, 2], [0, 2]]);
+    expect(types.find((t) => t.key === "2x2x3")!.map.layers.map((l) => [l.photos, l.zones.length])).toEqual([[1, 2], [0, 2], [0, 2]]);
   });
 
   it("goes by the size set on a pallet, whatever its photos show", () => {

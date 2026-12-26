@@ -101,5 +101,18 @@ export interface CheckRow {
 /** Columns the list page needs (not the findings and details). */
 export const LIST_COLUMNS = "id, captured_at, kind, layer, verdict, summary, cases_found, overlay_key, photo_key, photo_width, photo_height";
 
-/** The two pictures of a check, under one folder per check. */
-export const photoKeys = (folder: string) => ({ photo: `checks/${folder}/photo.jpg`, found: `checks/${folder}/found.jpg` });
+/**
+ * Preview and production share one photo bucket, and rows copied from one to the other point at the
+ * same files. So each environment saves under its own folder ("preview/", "production/") and deletes
+ * only from it: a re-check or delete in one can never remove a picture the other still shows. Files
+ * from before the folders (no prefix) are kept by both. Local runs have no environment: no folder.
+ */
+export function photoSpace(environment: string | undefined): string {
+  return environment && /^[A-Za-z0-9-]{1,40}$/.test(environment) ? `${environment}/` : "";
+}
+
+/** Of the given keys, the ones this environment may delete: only its own when it has a folder. */
+export const deletableKeys = (keys: string[], space: string): string[] => (space ? keys.filter((k) => k.startsWith(space)) : keys);
+
+/** The two pictures of a check, under one folder per check, inside the environment's folder. */
+export const photoKeys = (folder: string, space = "") => ({ photo: `${space}checks/${folder}/photo.jpg`, found: `${space}checks/${folder}/found.jpg` });
