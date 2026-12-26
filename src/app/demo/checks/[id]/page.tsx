@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { io } from "next/cache";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { CheckView } from "@/app/checks/check-view";
@@ -18,6 +19,9 @@ export default function DemoCheckPage({ params, searchParams }: PageProps<"/demo
 
 async function Detail({ params, searchParams }: Pick<PageProps<"/demo/checks/[id]">, "params" | "searchParams">) {
   const [{ id }, { from }] = await Promise.all([params, searchParams]);
+  // The demo reads no cookies, so nothing else marks this as request-time: without this, Next.js prerenders it and the
+  // database client's request ids (crypto.randomUUID) fail the read, which shows as "not found".
+  await io();
   const viewer = demoViewer();
   if (!viewer) notFound();
   return <CheckView viewer={viewer} id={id} from={from} />;

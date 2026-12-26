@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { io } from "next/cache";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SessionView } from "@/app/pallets/session-view";
@@ -22,6 +23,9 @@ export default function DemoSessionPage({ params }: PageProps<"/demo/pallets/ses
 
 async function Session({ params }: { params: PageProps<"/demo/pallets/session/[id]">["params"] }) {
   const { id } = await params;
+  // The demo reads no cookies, so nothing else marks this as request-time: without this, Next.js prerenders it and the
+  // database client's request ids (crypto.randomUUID) fail the read, which shows as "not found".
+  await io();
   const viewer = demoViewer();
   if (!viewer) notFound();
   return <SessionView viewer={viewer} id={id} />;

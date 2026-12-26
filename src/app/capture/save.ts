@@ -94,6 +94,15 @@ export function layoutOf(check: PhotoCheck): SavedLayout | null {
 export const damageScores = ({ result, damage }: Pick<PhotoCheck, "result" | "damage">): (number | null)[] =>
   result.cartons.map((c, i) => (c.damage && damage?.cases[i] ? Math.round(c.damage.score * 100) / 100 : null));
 
+/** The check's findings as they are saved with it (and as the saved pages frame the picture on them). */
+export const savedFindings = ({ orientation, damage }: Pick<PhotoCheck, "orientation" | "damage">): Finding[] =>
+  [...(orientation?.findings ?? []), ...(damage?.findings ?? [])].map((f) => ({
+    ...f,
+    detail: f.detail.slice(0, 500),
+    ...(f.area ? { area: clampArea(f.area) } : {}),
+    ...(f.spot ? { spot: clampArea(f.spot) } : {}),
+  }));
+
 export function toSavedInput(
   shot: { kind: CheckKind; layer: number | null; takenAt: string; auto: boolean; palletId?: string | null; side?: Face | null },
   check: PhotoCheck,
@@ -101,12 +110,7 @@ export function toSavedInput(
 ): SavedCheckInput {
   const { result, markers, sharpness, measurement, markerMm, note, orientation, orientationNote, damage, damageNote } = check;
   const n = result.cartons.length;
-  const findings: Finding[] = [...(orientation?.findings ?? []), ...(damage?.findings ?? [])].map((f) => ({
-    ...f,
-    detail: f.detail.slice(0, 500),
-    ...(f.area ? { area: clampArea(f.area) } : {}),
-    ...(f.spot ? { spot: clampArea(f.spot) } : {}),
-  }));
+  const findings = savedFindings(check);
   const ran = [orientation?.summary, damage?.summary].filter((t): t is string => !!t);
   const summary = ran.length
     ? ran.join(". ")

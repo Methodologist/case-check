@@ -105,21 +105,6 @@ export function casesWithoutCode(names: readonly string[], codes: readonly SeenC
 /** A letter for each distinct code (A for the most common), to tag it on the picture and in its list. */
 export const codeLetter = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1));
 
-/**
- * The corner of the picture where a panel of the given size (shares of the photo) covers the least of the
- * cases (boxes as shares too); top left first when several are as clear.
- */
-export function clearestCorner(boxes: readonly (readonly [number, number, number, number])[], w: number, h: number): "tl" | "tr" | "bl" | "br" {
-  const corners = { tl: [0, 0], tr: [1 - w, 0], bl: [0, 1 - h], br: [1 - w, 1 - h] } as const;
-  let best: keyof typeof corners = "tl";
-  let least = Infinity;
-  for (const [k, [x, y]] of Object.entries(corners) as [keyof typeof corners, readonly [number, number]][]) {
-    const covered = boxes.reduce((s, [x0, y0, x1, y1]) => s + Math.max(0, Math.min(x + w, x1) - Math.max(x, x0)) * Math.max(0, Math.min(y + h, y1) - Math.max(y, y0)), 0);
-    if (covered < least - 1e-9) [best, least] = [k, covered];
-  }
-  return best;
-}
-
 const savedCodes = z.array(seenCode).max(MAX_CODES);
 
 /** The codes saved with a check; null when it has none recorded (saved before codes were read, or the reader failed). */

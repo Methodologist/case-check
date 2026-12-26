@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   caseFor,
   casesWithoutCode,
-  clearestCorner,
   cleanText,
   codeLetter,
   finderShapeFor,
@@ -143,13 +142,8 @@ describe("casesWithoutCode", () => {
   });
 });
 
-describe("codeLetter and clearestCorner", () => {
-  it("letters codes A, B... and keeps the list off the cases", () => {
+describe("codeLetter", () => {
+  it("letters codes A, B...", () => {
     expect([0, 1, 25, 26].map(codeLetter)).toEqual(["A", "B", "Z", "27"]);
-    expect(clearestCorner([], 0.3, 0.1)).toBe("tl");
-    // Cases fill the top of the photo: the list goes to the bottom left.
-    expect(clearestCorner([[0, 0, 1, 0.8]], 0.3, 0.1)).toBe("bl");
-    // A case in the top left only: top right.
-    expect(clearestCorner([[0, 0, 0.4, 0.3]], 0.3, 0.1)).toBe("tr");
   });
 });

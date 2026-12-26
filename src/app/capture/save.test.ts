@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { savedCheckInput } from "@/lib/checks/saved";
 import type { Carton, CartonResult } from "@/lib/vision/carton-model";
 import type { DamageCheck, Orientation, PhotoCheck } from "./photo-check";
-import { toSavedInput } from "./save";
+import { focusOfCheck } from "@/lib/checks/focus";
+import { layoutOf, savedFindings, toSavedInput } from "./save";
 
 const carton = (score: number | null): Carton => ({
   box: [100, 100, 400, 300],
@@ -140,5 +141,15 @@ describe("layoutOf (saved with each check for the 3D view)", () => {
 
   it("saves no layout when no case was found", () => {
     expect(toSavedInput(shot, check({ result: result([]), damage: null }), photo).details.layout).toBeNull();
+  });
+});
+
+describe("the window the code list is drawn in", () => {
+  it("is the one the saved pages frame the picture on", () => {
+    expect(focusOfCheck({ layout: layoutOf(check({})) }, savedFindings(check({})))).not.toBeNull();
+    for (const c of [check({}), check({ orientation: null }), check({ damage: null }), check({ result: result([]), damage: null })]) {
+      const saved = toSavedInput(shot, c, photo);
+      expect(focusOfCheck({ layout: layoutOf(c) }, savedFindings(c))).toEqual(focusOfCheck(saved.details, saved.findings));
+    }
   });
 });

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { focusOfCheck, type Focus } from "@/lib/checks/focus";
 import { INPUT_SIZE } from "@/lib/vision/carton-seg";
 import { heatAt } from "@/lib/vision/damage";
 import { LIMITS, overLimit } from "@/lib/results/judge";
@@ -8,9 +9,10 @@ import type { Verdict } from "@/lib/results/types";
 import { caseCorners } from "@/lib/vision/case-shape";
 import { insetPolygon } from "@/lib/vision/outline-fit";
 import { IGNORED_TEXT } from "@/lib/vision/stack-grid";
-import { casesWithoutCode, clearestCorner, codeLetter, codesHeadline, formatLabel, groupCodes, quadBox, type Quad, type SeenCode, type UnreadCode } from "@/lib/checks/codes";
+import { casesWithoutCode, codeLetter, codesHeadline, formatLabel, groupCodes, quadBox, type Quad, type SeenCode, type UnreadCode } from "@/lib/checks/codes";
 import type { PhotoCheck } from "./photo-check";
 import { caseName } from "./case-name";
+import { layoutOf, savedFindings } from "./save";
 
 /** Distinct, bright colours that read on top of brown cardboard. */
 const COLOURS: [number, number, number][] = [
@@ -70,6 +72,8 @@ export function CartonOverlay({
     onDrawnRef.current = onDrawn;
   });
   const { result, markers, measurement, orientation, ignored, damage, names, codes, codesUnread } = check;
+  // The window the saved pages frame this picture on (the cases and what was marked), worked out as they do.
+  const focus = useMemo(() => focusOfCheck({ layout: layoutOf(check) }, savedFindings(check)), [check]);
 
   useEffect(() => {
     const img = new Image();
@@ -317,14 +321,14 @@ export function CartonOverlay({
         tag(`${Math.round(measurement.lengthMm)} × ${Math.round(measurement.widthMm)} mm`, c.x * d - fontPx * 3, c.y * d, "#fff", "#000");
       }
 
-      if (codes) drawCodes(ctx, { codes, unread: codesUnread ?? [], result, names, d, line, fontPx, tag, poly });
+      if (codes) drawCodes(ctx, { codes, unread: codesUnread ?? [], result, names, d, line, fontPx, tag, poly, focus });
       onDrawnRef.current?.(canvas);
     };
     img.src = url;
     return () => {
       cancelled = true;
     };
-  }, [url, result, markers, measurement, orientation, ignored, damage, names, codes, codesUnread, showHeat, plain]);
+  }, [url, result, markers, measurement, orientation, ignored, damage, names, codes, codesUnread, showHeat, plain, focus]);
 
   const n = result.cartons.length;
   const size = measurement ? `, measured ${Math.round(measurement.lengthMm)} by ${Math.round(measurement.widthMm)} mm` : "";
@@ -357,7 +361,8 @@ const listCases = (cases: readonly string[]) => (cases.length > 6 ? `${cases.sli
  * The barcodes and QR codes on the picture: each code read outlined in green with its letter (the list's
  * row), a code that differs from the most common one tagged amber with ≠; a label OpenCV's finder saw but
  * nothing could read, outlined yellow; a case with no code where others have one, framed in dashed yellow.
- * Then the list, in the corner that hides the fewest cases. Shapes and tags say it too, not colour alone.
+ * Then the list, in the top left of the window the saved pages show (`focus`; the whole picture when they show
+ * it whole), so it is in view wherever the picture is shown. Shapes and tags say it too, not colour alone.
  */
 function drawCodes(
   ctx: CanvasRenderingContext2D,
@@ -371,6 +376,7 @@ function drawCodes(
     fontPx,
     tag,
     poly,
+    focus,
   }: {
     codes: SeenCode[];
     unread: UnreadCode[];
@@ -381,6 +387,7 @@ function drawCodes(
     fontPx: number;
     tag: TagFn;
     poly: (pts: readonly { x: number; y: number }[]) => void;
+    focus: Focus | null;
   },
 ) {
   const groups = groupCodes(codes);
@@ -450,12 +457,11 @@ function drawCodes(
   const chipW = Math.max(0, ...rows.map((r) => (r.chip ? ctx.measureText(r.chip).width + line * 3 : 0)));
   const W = ctx.canvas.width;
   const H = ctx.canvas.height;
-  const w = Math.min(W - line * 4, pad * 2 + Math.max(...rows.map((r) => (r.chip ? chipW + gap : 0) + ctx.measureText(r.text).width)));
+  const view = focus ?? { x: 0, y: 0, w: 1, h: 1 };
+  const w = Math.min(view.w * W - line * 4, pad * 2 + Math.max(...rows.map((r) => (r.chip ? chipW + gap : 0) + ctx.measureText(r.text).width)));
   const h = pad * 2 + rows.length * rowH;
-  const boxes = result.cartons.map((c) => [c.box[0] / result.width, c.box[1] / result.height, c.box[2] / result.width, c.box[3] / result.height] as const);
-  const corner = clearestCorner(boxes, w / W, h / H);
-  const left = corner.endsWith("l") ? line * 2 : W - w - line * 2;
-  const top = corner.startsWith("t") ? line * 2 : H - h - line * 2;
+  const left = view.x * W + line * 2;
+  const top = view.y * H + line * 2;
   ctx.fillStyle = "rgb(0 0 0 / 0.72)";
   ctx.fillRect(left, top, w, h);
   ctx.textBaseline = "top";

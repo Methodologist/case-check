@@ -17,6 +17,7 @@ import { type Focus, focusOfCheck } from "@/lib/checks/focus";
 import { caseSizeLabel, FLOW_LABEL, palletBase, sessionKey, sessionsOf } from "@/lib/checks/pallets";
 import { photosToRecheck } from "@/lib/checks/recheck";
 import { isUuid } from "@/lib/records/db-source";
+import { pageSections } from "@/lib/records/photo-order";
 import { buildStack } from "@/lib/records/stack";
 import { palletScene } from "@/lib/records/stack-scene";
 import { FACE_LABEL, RESULT_LABEL, verification, type Verification } from "@/lib/records/verification";
@@ -40,15 +41,13 @@ export async function PalletView({ viewer, id }: { viewer: Viewer; id: string })
   if (!report) notFound();
   const verify = verification(report.pallet, checks);
   const scene = palletScene(buildStack(report.pallet, checks), report.pallet.caseSize);
-  const { pallet, summary, otherChecks } = report;
-  // Layers in the order they are photographed: bottom up as a pallet is built, top down as it is broken down.
-  const layers = pallet.flow === "breakdown" ? report.layers.toReversed() : report.layers;
+  const { pallet, summary } = report;
+  // In the order the photos are taken (lib/records/photo-order.ts): building, the cases, the layers bottom up, then the
+  // finished pallet; breaking down, the incoming pallet, the layers top down, then the cases.
+  const { before, layers, after } = pageSections(report);
   const session = sessionsOf(all.filter((p) => (p.id === id || !p.archivedAt) && sessionKey(p) === sessionKey(pallet)))[0];
   const no = session.pallets.findIndex((p) => p.id === id);
   const next = session.pallets[no + 1];
-  // Breaking down, the incoming pallet comes first and the cases last; building, the other way round.
-  const before = otherChecks.filter((c) => (pallet.flow === "breakdown" ? c.kind === "pallet" : c.kind === "case"));
-  const after = otherChecks.filter((c) => !before.includes(c));
   const frames: Frames = new Map(checks.map((c) => [c.id, focusOfCheck(c.details, c.findings)]));
   const labels = codesAcross(checks.filter((c) => c.hasPhoto), photoName);
 

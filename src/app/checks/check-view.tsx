@@ -5,21 +5,41 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CodeList } from "@/components/code-list";
-import { FocusFrame } from "@/components/focus-frame";
 import { LocalTime } from "@/components/local-time";
 import { CheckBadge, VerdictBadge } from "@/components/verdict";
 import { KIND_LABEL } from "@/lib/format";
+import { palletReport } from "@/lib/assistant/tools";
 import type { Viewer } from "@/lib/backend/viewer";
-import { backFrom, type BackLink } from "@/lib/back-link";
+import { backFrom, withFrom, type BackLink } from "@/lib/back-link";
 import { casesWithoutCode, codesOf, unreadOf } from "@/lib/checks/codes";
 import { readLayout } from "@/lib/records/stack";
 import { focusOfCheck } from "@/lib/checks/focus";
 import { pictureUrl } from "@/lib/checks/saved";
 import { isDemoPath } from "@/lib/demo-paths";
+import { inPageOrder, neighbours } from "@/lib/records/photo-order";
+import { FACE_LABEL } from "@/lib/records/verification";
 import { FINDING_LABELS } from "@/lib/results/judge";
 import type { Verdict } from "@/lib/results/types";
 import { deleteCheck } from "./[id]/actions";
+import { FramedPicture } from "./framed-picture";
 import { ConfirmParts } from "./[id]/confirm-parts";
+import { type Step, StepArrows } from "./step-arrows";
+
+type PalletReport = NonNullable<Awaited<ReturnType<typeof palletReport>>>;
+
+/** The pallet's photos before and after this one, in its page's order, as links that keep the way back. */
+function stepsAround(report: PalletReport | null, id: string, link: Viewer["link"], from: string) {
+  if (!report) return null;
+  const seq = inPageOrder(report).filter((c) => c.picture);
+  const at = neighbours(seq, id);
+  if (!at || at.total < 2) return null;
+  const step = (c: (typeof seq)[number] | null): Step | null =>
+    c && {
+      href: withFrom(link(`/checks/${c.id}`), from),
+      label: c.kind === "layer" && c.layer !== null ? `Layer ${c.layer}` : c.face ? FACE_LABEL[c.face] : c.stage.charAt(0).toUpperCase() + c.stage.slice(1),
+    };
+  return { prev: step(at.prev), next: step(at.next), at: at.index + 1, total: at.total };
+}
 
 /** A saved check's own result, if it was saved with one (checks saved before the damage check have none). */
 function checkVerdict(checks: unknown, name: string): Verdict | null | undefined {
@@ -56,16 +76,20 @@ export async function CheckView({ viewer, id, from }: { viewer: Viewer; id: stri
   const back = (asked && isDemoPath(asked.href) === demo ? asked : null) ?? (demo ? { href: link("/pallets"), label: "Pallets" } : { href: "/checks", label: "Saved checks" });
   const r = await viewer.checkRow(id);
   if (!r) notFound();
-  const [pallet, next] = await Promise.all([r.pallet_id ? viewer.palletLabel(r.pallet_id) : Promise.resolve(null), viewer.nextToConfirm(r.id)]);
+  const [pallet, next, report] = await Promise.all([
+    r.pallet_id ? viewer.palletLabel(r.pallet_id) : Promise.resolve(null),
+    viewer.nextToConfirm(r.id),
+    r.pallet_id ? palletReport(viewer.source, r.pallet_id) : Promise.resolve(null),
+  ]);
+  const steps = stepsAround(report, r.id, link, back.href);
   const d = r.details as Record<string, unknown>;
   const notes = [d.note, d.orientationNote, d.damageNote].filter((n): n is string => typeof n === "string" && n.length > 0);
   const size = d.measurement as { lengthMm: number; widthMm: number; resolutionMm: number } | null | undefined;
   const markers = Array.isArray(d.markers) ? (d.markers as number[]) : [];
   const caption = "text-xs font-medium uppercase tracking-wide text-zinc-500";
-  // Both pictures are shown framed on the cases and what was marked; each link opens the whole picture.
+  // Both pictures are shown framed on the cases and what was marked; a tap shows the same framing larger.
   const focus = focusOfCheck(d, r.findings);
   const frame = "bg-zinc-100 dark:bg-zinc-900";
-  const whole = focus ? "Open the whole picture" : undefined;
   const alignment = checkVerdict(d.checks, "alignment");
   const damage = checkVerdict(d.checks, "damage");
   const again = (Array.isArray(d.rechecks) ? d.rechecks.at(-1) : null) as { at: string; drawn: boolean; both?: boolean; alignment?: boolean; was: { verdict: Verdict } } | null;
@@ -88,27 +112,19 @@ export async function CheckView({ viewer, id, from }: { viewer: Viewer; id: stri
         </p>
       </header>
 
+      {steps && <StepArrows {...steps} />}
+
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {r.photo_key && (
           <figure className="flex flex-col gap-1">
             <figcaption className={caption}>Photo</figcaption>
-            <a href={link(`/api/checks/${r.id}/photo`)} target="_blank" rel="noopener" title={whole}>
-              <FocusFrame focus={focus} className={frame}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {(cls) => <img src={link(`/api/checks/${r.id}/photo`)} alt="The photo as taken" className={cls} />}
-              </FocusFrame>
-            </a>
+            <FramedPicture src={link(`/api/checks/${r.id}/photo`)} alt="The photo as taken" focus={focus} frameClass={frame} />
           </figure>
         )}
         {r.overlay_key && (
           <figure className="flex flex-col gap-1">
             <figcaption className={caption}>What it found</figcaption>
-            <a href={link(pictureUrl(r.id, "found", r.overlay_key))} target="_blank" rel="noopener" title={whole}>
-              <FocusFrame focus={focus} className={frame}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {(cls) => <img src={link(pictureUrl(r.id, "found", r.overlay_key))} alt={`What the checks found: ${r.summary}`} className={cls} />}
-              </FocusFrame>
-            </a>
+            <FramedPicture src={link(pictureUrl(r.id, "found", r.overlay_key))} alt={`What the checks found: ${r.summary}`} focus={focus} frameClass={frame} />
           </figure>
         )}
       </div>

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { io } from "next/cache";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PalletsView } from "@/app/pallets/pallets-view";
@@ -26,6 +27,9 @@ export default function DemoPalletsPage({ searchParams }: PageProps<"/demo">) {
 
 async function Pallets({ searchParams }: { searchParams: PageProps<"/demo">["searchParams"] }) {
   const sp = await searchParams;
+  // The demo reads no cookies, so nothing else marks this as request-time: without this, Next.js prerenders it and the
+  // database client's request ids (crypto.randomUUID) fail the read, which shows as "not found".
+  await io();
   const viewer = demoViewer();
   if (!viewer) notFound();
   return <PalletsView viewer={viewer} sp={sp} />;
