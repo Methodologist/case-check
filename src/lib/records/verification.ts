@@ -29,6 +29,9 @@ export const VERIFICATION_NAME: Record<Flow, string> = {
 
 export type Step = { kind: "layer"; layer: number } | { kind: "pallet"; face: Face };
 
+/** What of a saved check says which step it fills, and how it went (GET /api/pallets/<id> sends only this). */
+export type StepCheck = Pick<LineCheck, "id" | "kind" | "layer" | "verdict" | "capturedAt" | "details">;
+
 /** The steps in the order they are taken. */
 export function verificationSteps(flow: Flow, layers: number): Step[] {
   const n = Math.max(1, Math.min(50, Math.round(layers)));
@@ -91,7 +94,7 @@ export interface Verification {
 
 const RANK: Record<Verdict, number> = { pass: 0, review: 1, fail: 2 };
 
-export function verification(pallet: Pick<LinePallet, "flow" | "layersPlanned">, checks: readonly LineCheck[]): Verification {
+export function verification(pallet: Pick<LinePallet, "flow" | "layersPlanned">, checks: readonly StepCheck[]): Verification {
   const steps = verificationSteps(pallet.flow, layerCount(pallet, checks)).map((step) => {
     // Newest wins: a retake replaces the photo before it.
     const newest = checks

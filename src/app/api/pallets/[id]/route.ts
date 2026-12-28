@@ -1,4 +1,6 @@
 /**
+ * GET    /api/pallets/<id>: which steps of its guided sequence already have a photo ({"checks": StepCheck[]}, newest
+ *        first), so the camera page carries on where it left off.
  * PATCH  /api/pallets/<id>: finish or reopen a pallet ({"closed": true|false}), archive or restore it
  *        ({"archived": true|false}), or set its size ({"size": {"layers": 3, "wide": 2, "deep": 2}}), which goes on
  *        every session of the same saved pallet, since they are the same kind of pallet; or its cases' size in whole
@@ -10,12 +12,41 @@ import { deletePhotos } from "@/lib/backend/photos";
 import { getSignedIn } from "@/lib/backend/server";
 import { palletUpdate, savedKey } from "@/lib/checks/pallets";
 import type { z } from "zod";
-import { isUuid, PALLET_COLUMNS, type PalletRow, toLinePallet } from "@/lib/records/db-source";
+import { type CheckRecordRow, isUuid, PALLET_COLUMNS, type PalletRow, toLinePallet } from "@/lib/records/db-source";
 import type { Flow } from "@/lib/records/types";
+import type { StepCheck } from "@/lib/records/verification";
 
 type PalletUpdate = z.infer<typeof palletUpdate>;
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+
+export async function GET(_request: Request, ctx: RouteContext<"/api/pallets/[id]">) {
+  const { id } = await ctx.params;
+  if (!isUuid(id)) return json(404, { error: "No such pallet." });
+  const user = await getSignedIn();
+  if (!user) return json(401, { error: "Sign in to see pallets." });
+  // Row-level security keeps this to the user's own checks: someone else's pallet has none.
+  const { data, error } = await user.db
+    .from("checks")
+    .select("id, captured_at, kind, layer, verdict, details")
+    .eq("pallet_id", id)
+    .order("captured_at", { ascending: false })
+    .limit(500);
+  if (error) return json(502, { error: "The pallet's photos couldn't be loaded." });
+  return json(200, { checks: ((data ?? []) as unknown as StepRow[]).map(toStepCheck) });
+}
+
+type StepRow = Pick<CheckRecordRow, "id" | "captured_at" | "kind" | "layer" | "verdict" | "details">;
+
+/** Only what says which step a check fills (its side), not the whole result. */
+const toStepCheck = (r: StepRow): StepCheck => ({
+  id: r.id,
+  kind: r.kind,
+  layer: r.layer,
+  verdict: r.verdict,
+  capturedAt: new Date(r.captured_at).toISOString(),
+  details: typeof r.details?.side === "string" ? { side: r.details.side } : {},
+});
 
 export async function PATCH(request: Request, ctx: RouteContext<"/api/pallets/[id]">) {
   const { id } = await ctx.params;

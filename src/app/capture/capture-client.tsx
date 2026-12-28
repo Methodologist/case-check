@@ -23,9 +23,9 @@ import { DEFAULT_MARKER_MM } from "@/lib/vision/markers";
 import { caseName } from "./case-name";
 import { AimChecklist, AimOverlay } from "./aim-overlay";
 import { CartonOverlay } from "./carton-overlay";
-import { PalletPicker, usePallets } from "./pallet-picker";
+import { PalletPicker, savedSteps, usePallets } from "./pallet-picker";
 import { checkPhoto, PATTERN, type PhotoCheck } from "./photo-check";
-import { startRun, stepSaved, VerificationBar, type VerifyRun } from "./verification-bar";
+import { resumeRun, startRun, stepSaved, VerificationBar, type VerifyRun } from "./verification-bar";
 import { stepLabel, type Face } from "@/lib/records/verification";
 import { palletBase, savedPallets, sessionKey, sessionsOf } from "@/lib/checks/pallets";
 import { sameLine } from "@/lib/plc/profile";
@@ -136,13 +136,32 @@ export function CaptureClient() {
   }, [verifyRun]);
   const runCounter = useRef(0);
   /**
+   * Start a pallet's sequence at the first step, then carry it on from the photos already saved to it once they are
+   * known: unless a photo was taken in the meantime, which that run then keeps.
+   */
+  const beginRun = useCallback((p: LinePallet, layers: number) => {
+    const fresh = startRun(p, layers, ++runCounter.current);
+    setVerify(fresh);
+    savedSteps(p.id).then(
+      (checks) => {
+        if (!checks.length) return;
+        setVerify((v) => (v && v.run === fresh.run && v.done.every((d) => d === null) ? resumeRun(p, layers, fresh.run, checks) : v));
+      },
+      () => {}, // not known: it starts at the first step, as before
+    );
+  }, []);
+  /**
    * Picking a pallet (or carrying on with one) starts its guided sequence straight away when its number of layers is
    * known; otherwise the sequence asks for it. Stable: the pallets hook keeps the first one it is given.
    */
-  const choosePallet = useCallback((p: LinePallet | null) => {
-    setPallet(p);
-    if (p && p.layersPlanned && !p.finishedAt) setVerify((v) => (v?.palletId === p.id ? v : startRun(p, p.layersPlanned!, ++runCounter.current)));
-  }, []);
+  const choosePallet = useCallback(
+    (p: LinePallet | null) => {
+      setPallet(p);
+      // The same pallet picked again keeps the sequence it has.
+      if (p && p.layersPlanned && !p.finishedAt && verifyRef.current?.palletId !== p.id) beginRun(p, p.layersPlanned);
+    },
+    [beginRun],
+  );
   // The sequence belongs to the pallet it started on: picking another (or none) ends it.
   const verify = verifyRun && verifyRun.palletId === pallet?.id ? verifyRun : null;
   const verifyStep = verify && verify.at < verify.steps.length ? verify.steps[verify.at] : null;
@@ -419,7 +438,7 @@ export function CaptureClient() {
           pallet={pallet}
           signedIn={!!session?.signedIn}
           run={verify}
-          onStart={(layers) => pallet && setVerify(startRun(pallet, layers, ++runCounter.current))}
+          onStart={(layers) => pallet && beginRun(pallet, layers)}
           onGo={(index) => setVerify((v) => (v ? { ...v, at: Math.max(0, Math.min(v.steps.length, index)) } : v))}
           onStop={() => setVerify(null)}
           busy={palletsApi.busy}

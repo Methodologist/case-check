@@ -14,8 +14,10 @@ import {
   RESULT_LABEL,
   stepLabel,
   VERIFICATION_NAME,
+  verification,
   verificationSteps,
   type Step,
+  type StepCheck,
 } from "@/lib/records/verification";
 import type { Verdict } from "@/lib/results/types";
 
@@ -27,6 +29,8 @@ export interface VerifyRun {
   /** The step being photographed; steps.length once all are done. */
   at: number;
   done: ({ id: string; verdict: Verdict } | null)[];
+  /** Carried on from photos saved before the page was opened: a finished one waits to be moved on, without counting down. */
+  resumed?: true;
 }
 
 const RANK: Record<Verdict, number> = { pass: 0, review: 1, fail: 2 };
@@ -38,9 +42,9 @@ export const AUTO_NEXT_S = { clean: 5, flagged: 10 } as const;
  * Every step is taken: count down, then finish this pallet and start the next of its session. "Stay" holds it here;
  * tapping a step to retake unmounts this, and saving the retake starts the count again. Fires once at most.
  */
-function AutoNext({ seconds, label, busy, onNext }: { seconds: number; label: string; busy: boolean; onNext: () => void }) {
+function AutoNext({ seconds, label, busy, onNext, startHeld }: { seconds: number; label: string; busy: boolean; onNext: () => void; startHeld: boolean }) {
   const [left, setLeft] = useState(seconds);
-  const [held, setHeld] = useState(false);
+  const [held, setHeld] = useState(startHeld);
   const [fired, setFired] = useState(false);
   const latest = useRef({ busy, onNext });
   useEffect(() => {
@@ -97,6 +101,17 @@ export function startRun(pallet: LinePallet, layers: number, run: number): Verif
   return { run, palletId: pallet.id, steps, at: 0, done: steps.map(() => null) };
 }
 
+/**
+ * The sequence of a pallet that already has photos: each step a saved photo fills is done (the newest, as on the
+ * pallet's page), and it carries on at the first step still missing, or ends if none is.
+ */
+export function resumeRun(pallet: LinePallet, layers: number, run: number, checks: readonly StepCheck[]): VerifyRun {
+  const v = verification({ flow: pallet.flow, layersPlanned: layers }, checks);
+  const done = v.steps.map((s) => (s.checkId && s.verdict ? { id: s.checkId, verdict: s.verdict } : null));
+  const missing = done.findIndex((d) => d === null);
+  return { run, palletId: pallet.id, steps: v.steps.map((s) => s.step), at: missing === -1 ? done.length : missing, done, resumed: true };
+}
+
 /** A photo for step `index` of run `run` was saved: record it and move to the next step not yet done. */
 export function stepSaved(v: VerifyRun | null, run: number, index: number, id: string, verdict: Verdict): VerifyRun | null {
   if (!v || v.run !== run || index >= v.steps.length) return v;
@@ -107,7 +122,8 @@ export function stepSaved(v: VerifyRun | null, run: number, index: number, id: s
     at = v.at + 1;
     while (at < v.steps.length && done[at]) at++;
   }
-  return { ...v, done, at };
+  // A photo taken now: once the last step is in, the count to the next pallet runs again.
+  return { run: v.run, palletId: v.palletId, steps: v.steps, done, at };
 }
 
 export function stepHint(step: Step, flow: LinePallet["flow"]): string {
@@ -232,6 +248,7 @@ export function VerificationBar({
               label={pallet.label}
               busy={busy}
               onNext={onNext}
+              startHeld={!!run.resumed}
             />
           ) : (
             <div>

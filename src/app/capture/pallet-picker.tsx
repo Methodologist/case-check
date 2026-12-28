@@ -7,14 +7,27 @@ import type { CaseSize, Flow, LinePallet, PalletSize } from "@/lib/records/types
 import { CaseSizeFields, type CaseSizeText, EMPTY_CASE_SIZE } from "@/app/pallets/case-size-fields";
 import { stageOf } from "@/lib/records/types";
 import type { CheckKind } from "@/lib/results/types";
-import { DEFAULT_LAYERS } from "@/lib/records/verification";
+import { DEFAULT_LAYERS, type StepCheck, verification } from "@/lib/records/verification";
 
 const NEW = "__new";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** Remembered on this device, so a mounted phone keeps its pallet across reloads. */
+/**
+ * The last pallet used on this device. Coming back to the camera page carries on with it only while it has no photos;
+ * otherwise a new session of the same pallet is started, and the last session can be carried on instead (goBack), at
+ * its next pallet.
+ */
 const STORE_KEY = "case-check.pallet";
+
+/** The photos already saved to a pallet's steps (GET /api/pallets/<id>). */
+export async function savedSteps(id: string): Promise<StepCheck[]> {
+  const res = await fetch(`/api/pallets/${id}`);
+  if (!res.ok) throw new Error(`The pallet's photos couldn't be loaded (the server answered ${res.status}).`);
+  return ((await res.json()) as { checks: StepCheck[] }).checks;
+}
+
+const closeRequest = (closed: boolean) => ({ method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ closed }) });
 
 type NewPallet = {
   label: string;
@@ -39,6 +52,14 @@ export interface PalletsApi {
    * layers. It carries on the same session unless a new one is asked for.
    */
   finishAndNext: (p: LinePallet, newSession?: boolean) => Promise<LinePallet | null>;
+  /** The pallet set aside when the page started a new session on opening; null once it is picked again or another is. */
+  previous: LinePallet | null;
+  /** The pallet started in its place. */
+  freshId: string | null;
+  /** Carry on with the session set aside, at its next pallet; the one started on opening goes if no photo was saved to it. */
+  goBack: () => Promise<LinePallet | null>;
+  /** Go back to a session: its pallet if no photo is saved to it yet, otherwise the next pallet of that session. */
+  carryOn: (p: LinePallet) => Promise<LinePallet | null>;
 }
 
 /** The signed-in user's pallets, and starting and finishing them. Shared by the picker and the guided sequence. */
@@ -46,26 +67,68 @@ export function usePallets(signedIn: boolean, onChange: (p: LinePallet | null) =
   const [pallets, setPallets] = useState<LinePallet[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previous, setPrevious] = useState<LinePallet | null>(null);
+  const [freshId, setFreshId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!signedIn) return;
     let live = true;
-    fetch("/api/pallets")
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`The server answered ${r.status}.`))))
-      .then((b: { pallets: LinePallet[] }) => {
-        if (!live) return;
-        setPallets(b.pallets);
-        const remembered = localStorage.getItem(STORE_KEY);
-        const found = b.pallets.find((p) => p.id === remembered && !p.finishedAt);
-        if (found) onChange(found);
-      })
-      .catch(() => live && setError("Pallets couldn't be loaded."));
+    (async () => {
+      const r = await fetch("/api/pallets");
+      if (!r.ok) throw new Error(`The server answered ${r.status}.`);
+      const all = ((await r.json()) as { pallets: LinePallet[] }).pallets;
+      if (!live) return;
+      setPallets(all);
+      const last = all.find((p) => p.id === localStorage.getItem(STORE_KEY) && !p.archivedAt);
+      if (!last) return;
+      const checks = await savedSteps(last.id).catch(() => null);
+      if (!live) return;
+      // Not known: carry on as before rather than start pallets on a guess.
+      if (checks === null) {
+        if (!last.finishedAt) onChange(last);
+        return;
+      }
+      // Opened but nothing taken yet: it is still the new pallet.
+      if (!last.finishedAt && checks.length === 0) {
+        onChange(last);
+        return;
+      }
+      await run(async () => {
+        const made = await moveOn(last, all, checks, true);
+        setPrevious({ ...last, finishedAt: last.finishedAt ?? (verification(last, checks).complete ? made.startedAt : null) });
+        setFreshId(made.id);
+      }, "A new session couldn't be started.");
+    })().catch(() => live && setError("Pallets couldn't be loaded."));
     return () => {
       live = false;
     };
     // Load once when signed in; onChange comes from the parent's state setter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn]);
+
+  /** The next pallet like `old`: same name with a new timestamp, same type, size and layers. */
+  function nextLike(old: LinePallet, all: readonly LinePallet[], newSession: boolean): NewPallet {
+    // The saved pallet's size, even if this one was started before it was set.
+    const size = old.size ?? savedPallets(all).find((g) => g.key === savedKey(old))?.size ?? null;
+    return { label: nextLabel(old.label, old.flow), flow: old.flow, layersPlanned: old.layersPlanned, size, patternId: old.patternId, continues: newSession ? undefined : old.id };
+  }
+
+  /**
+   * Leave a pallet that has photos and start the next one like it: finished first if every step is taken, as "Finish,
+   * start the next" would; left open if part done. New photos never go onto it by themselves.
+   */
+  async function moveOn(old: LinePallet, all: readonly LinePallet[], checks: readonly StepCheck[], newSession: boolean): Promise<LinePallet> {
+    const complete = !old.finishedAt && verification(old, checks).complete;
+    if (complete) {
+      const res = await fetch(`/api/pallets/${old.id}`, closeRequest(true));
+      if (!res.ok) throw new Error(`${old.label} couldn't be finished (the server answered ${res.status}).`);
+    }
+    const finishedAt = complete ? new Date().toISOString() : old.finishedAt;
+    const made = await create(nextLike(old, all, newSession));
+    setPallets((ps) => [made, ...(ps ?? []).map((p) => (p.id === old.id ? { ...p, finishedAt } : p))]);
+    choose(made);
+    return made;
+  }
 
   function choose(p: LinePallet | null) {
     if (p) localStorage.setItem(STORE_KEY, p.id);
@@ -115,24 +178,43 @@ export function usePallets(signedIn: boolean, onChange: (p: LinePallet | null) =
 
   const finishAndNext = (old: LinePallet, newSession = false) =>
     run(async () => {
-      const res = await fetch(`/api/pallets/${old.id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ closed: true }),
-      });
+      const res = await fetch(`/api/pallets/${old.id}`, closeRequest(true));
       if (!res.ok) throw new Error(`${old.label} couldn't be finished (the server answered ${res.status}).`);
       const finishedAt = new Date().toISOString();
       setPallets((ps) => ps?.map((p) => (p.id === old.id ? { ...p, finishedAt } : p)) ?? null);
       choose(null);
-      // The saved pallet's size, even if this one was started before it was set.
-      const size = old.size ?? savedPallets(pallets ?? []).find((g) => g.key === savedKey(old))?.size ?? null;
-      const made = await create({ label: nextLabel(old.label, old.flow), flow: old.flow, layersPlanned: old.layersPlanned, size, patternId: old.patternId, continues: newSession ? undefined : old.id });
+      const made = await create(nextLike(old, pallets ?? [], newSession));
       setPallets((ps) => [made, ...(ps ?? [])]);
       choose(made);
       return made;
     }, "The next pallet couldn't be started.");
 
-  return { pallets, busy, error, choose, start, finishAndNext };
+  const carryOn = (p: LinePallet) =>
+    run(async () => {
+      const checks = await savedSteps(p.id);
+      if (!p.finishedAt && checks.length === 0) {
+        choose(p);
+        return p;
+      }
+      return moveOn(p, pallets ?? [], checks, false);
+    }, "The session couldn't be carried on.");
+
+  const goBack = () =>
+    run(async () => {
+      if (!previous) return null;
+      const made = await moveOn(previous, pallets ?? [], await savedSteps(previous.id), false);
+      // The pallet started on opening goes, unless a photo was saved to it meanwhile.
+      if (freshId && freshId !== made.id && (await savedSteps(freshId)).length === 0) {
+        const res = await fetch(`/api/pallets/${freshId}`, { method: "DELETE" });
+        const gone = freshId;
+        if (res.ok) setPallets((ps) => ps?.filter((p) => p.id !== gone) ?? null);
+      }
+      setPrevious(null);
+      setFreshId(null);
+      return made;
+    }, "The earlier session couldn't be carried on.");
+
+  return { pallets, busy, error, choose, start, finishAndNext, previous, freshId, goBack, carryOn };
 }
 
 /**
@@ -158,7 +240,7 @@ export function PalletPicker({
   const [caseText, setCaseText] = useState<CaseSizeText>(EMPTY_CASE_SIZE);
   /** A saved pallet picked that has none in progress yet. */
   const [picked, setPicked] = useState<string | null>(null);
-  const { pallets, busy, error, choose, start, finishAndNext } = api;
+  const { pallets, busy, error, choose, start, finishAndNext, previous, freshId, goBack, carryOn } = api;
 
   if (!signedIn) {
     return (
@@ -204,9 +286,11 @@ export function PalletPicker({
             }
             const g = saved.find((k) => k.key === v);
             if (!g) return;
-            // A pallet in progress carries on; otherwise wait for "Start a session".
+            // A session in progress carries on at its next pallet (or its pallet, if it has no photos yet); otherwise wait
+            // for "Start a session".
             setPicked(g.key);
-            choose(g.open);
+            if (g.open) void carryOn(g.open);
+            else choose(null);
           }}
           className={`${field} max-w-full`}
         >
@@ -279,6 +363,14 @@ export function PalletPicker({
             Past sessions
           </Link>
         </div>
+      )}
+      {!adding && pallet && previous && pallet.id === freshId && (
+        <p className="text-zinc-600 dark:text-zinc-400">
+          New session started.{" "}
+          <button type="button" onClick={() => void goBack()} disabled={busy} className="underline disabled:opacity-50">
+            Carry on the session of {previous.label} instead
+          </button>
+        </p>
       )}
       {adding && (
         <div className="flex flex-wrap items-center gap-2">
