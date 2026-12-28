@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { LayerView, type LayerViewSlot } from "@/components/layer-view";
@@ -155,6 +156,32 @@ export default function HowItWorksPage() {
           rules decide the rest.
         </p>
       </header>
+
+      <Link
+        href="/how-it-works/line"
+        className="group grid overflow-hidden border border-[#3a7bc8] bg-[#3a7bc8]/10 transition-colors hover:bg-[#3a7bc8]/20 md:grid-cols-[3fr_2fr]"
+      >
+        <Image
+          src="/images/line-walkthrough.webp"
+          width={960}
+          height={495}
+          unoptimized
+          priority
+          alt="A robot palletizing line in 3D: a fenced robot cell with two pallet stations and a camera above each, then a pallet conveyor to a rotating-boom side check and a stretch wrapper."
+          className="h-full w-full object-cover"
+        />
+        <span className="flex flex-col justify-center gap-2 p-5">
+          <span className="font-mono text-xs tracking-wider text-[#6aa2e0] uppercase">On a real line · 3D walkthrough</span>
+          <span className="text-xl font-semibold tracking-tight">Follow one pallet through a palletizing line</span>
+          <span className="text-sm leading-6 text-zinc-600 dark:text-zinc-400">
+            Scroll through the cell step by step: where the two cameras would go, what each one sees, then explore the whole line in
+            3D.
+          </span>
+          <span className="mt-1 w-fit bg-[#3a7bc8] px-4 py-2 text-sm font-semibold text-white">
+            Take the 3D walkthrough <span aria-hidden className="inline-block transition-transform group-hover:translate-x-1">→</span>
+          </span>
+        </span>
+      </Link>
 
       <section aria-labelledby="objective" className="flex max-w-3xl flex-col gap-3">
         <h2 id="objective" className="text-xl font-semibold tracking-tight">
