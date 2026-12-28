@@ -67,7 +67,7 @@ function Locked({ configured }: { configured: boolean }) {
         <p className="eyebrow">Private</p>
         <p className="max-w-xl text-lg text-zinc-200">
           {configured
-            ? "The dashboard shows real checks saved from the camera, and only to the account that saved them. Sign in to see yours."
+            ? "The dashboard shows checks saved from the camera, only to the account that saved them. Sign in to see yours."
             : "The dashboard reads saved checks from the backend, which isn't connected on this server."}
         </p>
         <div className="flex flex-wrap gap-3">

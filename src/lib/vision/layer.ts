@@ -278,7 +278,7 @@ export function analyzeLayer(
   const byId = [0, 1, 2, 3].map((id) => markers.find((m) => m.id === id));
   const missing = byId.flatMap((m, id) => (m ? [] : [id]));
   if (missing.length) {
-    return { ok: false, reason: `Marker${missing.length > 1 ? "s" : ""} ${missing.join(", ")} not found: all four corner markers (0-3) must be in view to check the layer.` };
+    return { ok: false, reason: `Corner marker${missing.length > 1 ? "s" : ""} ${missing.join(", ")} not in view, so the layer can't be measured in mm.` };
   }
   const centres = byId.map((m) => quadCentre(m!.corners));
   if (!inOrder(centres)) {

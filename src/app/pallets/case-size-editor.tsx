@@ -91,8 +91,8 @@ export function CaseSizeEditor({ id, name, caseSize }: Props) {
         </span>
       )}
       <p className="basis-full text-zinc-500">
-        Millimetres, as each case sits on the pallet: height is the side standing up. If the photos show the cases standing another way, the note under
-        the 3D view says which order to type. For every session of {name}.
+        Millimetres, as each case sits: height is the side standing up. If the photos disagree, the note under the 3D view says which
+        order to type. Applies to every session of {name}.
         {rounded && typed ? ` Saved to the nearest millimetre: ${caseSizeLabel(typed)}.` : ""}
       </p>
     </form>

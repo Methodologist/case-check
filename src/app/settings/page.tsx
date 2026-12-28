@@ -17,7 +17,7 @@ export default function SettingsPage() {
         <p className="eyebrow">Settings</p>
         <h1 className="text-3xl font-semibold tracking-tight">Sign-in, alerts, lines and access</h1>
         <p className="text-zinc-600 dark:text-zinc-400">
-          Two-factor sign-in for your account, who is emailed when a check fails, the PLC each line hands its results to, and the keys that let an assistant or another system read your checks.
+          Two-factor sign-in, who gets failure emails, each line&apos;s PLC, and the keys that let Claude or another system read your checks.
         </p>
       </header>
       <Suspense fallback={<p className="text-zinc-500">Loading…</p>}>

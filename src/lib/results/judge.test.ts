@@ -139,9 +139,9 @@ describe("damage check", () => {
     expect(damageFinding(0.72, "Case 3")).toEqual({
       code: "damage",
       verdict: "fail",
-      detail: "Case 3: damage model score 0.72 (review above 0.35, reject above 0.7)",
+      detail: "Case 3: damage score 0.72 (fail above 0.7)",
     });
-    expect(damageFinding(0.4)?.detail).toBe("Damage model score 0.40 (review above 0.35, reject above 0.7)");
+    expect(damageFinding(0.4)?.detail).toBe("Damage score 0.40 (review above 0.35)");
   });
 
   it("only rejects when the score holds up with the case framed differently", () => {
@@ -152,7 +152,7 @@ describe("damage check", () => {
       code: "damage",
       verdict: "review",
       detail:
-        "Case 5: damage model score 0.85, but 0.62 with the case framed a little differently, so not rejected (review above 0.35, reject above 0.7 every way)",
+        "Case 5: damage score 0.85, but 0.62 framed a little differently, so review (fail needs every framing above 0.7)",
     });
   });
 });

@@ -10,6 +10,7 @@ import {
   codesHeadline,
   codesOf,
   formatLabel,
+  fullOutline,
   groupCodes,
   MAX_CODE_TEXT,
   notReadShapes,
@@ -47,6 +48,13 @@ describe("formatLabel", () => {
   });
 });
 
+describe("fullOutline", () => {
+  it("takes a 2-D code's corners as the whole code, not a barcode's", () => {
+    for (const f of ["QRCode", "MicroQRCode", "DataMatrix", "Aztec", "PDF417"]) expect(fullOutline(f)).toBe(true);
+    for (const f of ["ITF14", "Code128", "EAN13", "DataBarExp"]) expect(fullOutline(f)).toBe(false);
+  });
+});
+
 describe("caseFor", () => {
   const boxes = [
     [0, 0, 100, 100],
@@ -73,7 +81,7 @@ describe("groupCodes", () => {
   it("says when they all match, or none were read", () => {
     expect(codesHeadline(groupCodes([code("A", "1"), code("A", "2")]))).toBe("2 codes read, all the same.");
     expect(codesHeadline(groupCodes([code("A", "1")]))).toBe("1 code read.");
-    expect(codesHeadline([])).toBe("No barcodes or QR codes read.");
+    expect(codesHeadline([])).toBe("No labeled boxes shown");
   });
 });
 
@@ -103,9 +111,10 @@ describe("positions", () => {
   it("rounds corners and reads back saved unread codes, ignoring bad ones", () => {
     expect(roundQuad([{ x: 0.123456, y: 0.5 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }])).toEqual([[0.1235, 0.5], [1, 0], [1, 1], [0, 1]]);
     const u: UnreadCode = { kind: "qr", case: "1-1", quad: box(0, 0, 0.1, 0.1) };
-    expect(unreadOf({ codesUnread: [u] })).toEqual([u]);
-    expect(unreadOf({})).toEqual([]);
-    expect(unreadOf({ codesUnread: [{ kind: "qr", case: "1-1", quad: [[0, 0]] }] })).toEqual([]);
+    const read = [code("A", "1-2")];
+    expect(unreadOf({ codes: read, codesUnread: [u] })).toEqual([u]);
+    expect(unreadOf({ codes: read })).toEqual([]);
+    expect(unreadOf({ codes: read, codesUnread: [{ kind: "qr", case: "1-1", quad: [[0, 0]] }] })).toEqual([]);
     expect(codesOf({ codes: [{ ...code("A", "1"), quad: box(0, 0, 1, 1) }] })?.[0].quad).toEqual(box(0, 0, 1, 1));
   });
 });
@@ -145,5 +154,12 @@ describe("casesWithoutCode", () => {
 describe("codeLetter", () => {
   it("letters codes A, B...", () => {
     expect([0, 1, 25, 26].map(codeLetter)).toEqual(["A", "B", "Z", "27"]);
+  });
+});
+
+describe("groupCodes case order", () => {
+  it("lists a code's cases in natural order, whatever order they were read in", () => {
+    const read = ["Left side 2", "Left side 1", "Back 10", "Back 2", "2-1", "1-10", "1-2"].map((c) => code("A", c));
+    expect(groupCodes(read)[0].cases).toEqual(["1-2", "1-10", "2-1", "Back 2", "Back 10", "Left side 1", "Left side 2"]);
   });
 });

@@ -52,13 +52,13 @@ export function SizeCard({ t, title, children, caseSize, sub }: { t: PalletType;
               scene={hotspotScene(t.map, cases)}
               label={`Problem map of ${size} pallets, ${caseText.toLowerCase()}, from ${plural(placed, "layer or side photo")}. The positions are listed below the view.`}
               legend={LEGEND}
-              hint="A percentage is the share of pallets with a problem at that case: one of two shows 50%. The band along the base is how that side's photos went. Tap a case for what was found."
+              hint="%: the share of pallets with a problem at that case. The band along the base: that side's photos. Tap a case for details."
             />
           ) : (
             <p className="text-sm text-zinc-600 dark:text-zinc-400">
               {t.grid
-                ? "Nothing to draw yet: no photo shows its cases in this size. Their numbers still count here."
-                : "Nothing to draw yet: no size is set, and no layer photo shows it. Their numbers still count here."}
+                ? "Nothing to draw yet: no photo shows the cases at this size. The numbers still count."
+                : "Nothing to draw yet: set a size or take a layer photo. The numbers still count."}
             </p>
           )}
         </div>
@@ -102,8 +102,7 @@ export function SizeCard({ t, title, children, caseSize, sub }: { t: PalletType;
       </div>
       {placed > 0 && unplaced > 0 && (
         <p className="text-sm text-zinc-500">
-          {plural(unplaced, "photo")} counted in the numbers but not on the model: saved before case positions were, or not showing the
-          pallet&apos;s size (a row missing from the photo, or taken from its other side).
+          {plural(unplaced, "photo")} counted but not on the map: saved before case positions were, or not showing the whole pallet.
         </p>
       )}
     </article>

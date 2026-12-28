@@ -436,7 +436,8 @@ function drawCodes(
 
   if (!codes.length && !unread.length) return;
   // The list: what was read, one row per distinct code (the letters on the picture), then what wasn't.
-  const small = Math.round(fontPx * 0.8);
+  // As large as the case labels: it is read on the framed picture, often on a phone.
+  const small = Math.round(fontPx);
   const font = ctx.font;
   ctx.font = `600 ${small}px system-ui, sans-serif`;
   type Row = { chip?: string; chipBg?: string; text: string; colour: string };

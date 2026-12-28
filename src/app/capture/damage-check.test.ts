@@ -69,7 +69,7 @@ describe("checkDamage", () => {
     const { damage } = checkDamage(result([carton(INSIDE, 0.1), carton(INSIDE, null)]), null, [1]);
     expect(damage?.verdict).toBe("review");
     expect(damage?.cases).toEqual(["pass", null]);
-    expect(damage?.summary).toContain("1 case outlined in two pieces, so not checked");
+    expect(damage?.summary).toContain("1 case outlined in two pieces, not checked");
     expect(damage?.summary).not.toContain("too small");
   });
 

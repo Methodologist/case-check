@@ -29,9 +29,8 @@ export function CodeList({
 }) {
   const groups = codes ? groupCodes(codes) : [];
   const differ = groups.length > 1;
-  const headline = codes ? codesHeadline(groups) : "Not read on this photo.";
-  // Seen but unreadable labels aren't "no codes": say so in the headline.
-  const shown = codes && !groups.length && unread.length ? `No code could be read; ${unread.length} label${unread.length === 1 ? "" : "s"} seen.` : headline;
+  // With no code read the cases are taken as unlabelled, so there are no unreadable labels to count.
+  const shown = codes ? codesHeadline(groups) : "Not read on this photo.";
   return (
     <section aria-label={title} className={compact ? "flex flex-col gap-2" : "panel flex flex-col gap-3 p-4"}>
       <header className="flex flex-col gap-1">
@@ -69,13 +68,21 @@ export function CodeList({
                       {codeLetter(i)}
                     </span>
                   </td>
-                  <td className="py-1.5 pr-3 font-mono break-all">
+                  <td className="py-1.5 pr-3 font-mono break-all sm:break-normal sm:whitespace-nowrap">
                     {g.text || <span className="text-zinc-500">(empty)</span>}
-                    {differ && i > 0 && <span className="ml-2 border border-amber-500/60 px-1 text-[0.6875rem] uppercase tracking-wide">Differs</span>}
+                    {differ && i > 0 && (
+                      <span className="ml-2 inline-block border border-amber-500/60 px-1 text-[0.6875rem] whitespace-nowrap uppercase tracking-wide">Differs</span>
+                    )}
                   </td>
                   <td className="py-1.5 pr-3 whitespace-nowrap">{g.formats.map(formatLabel).join(", ")}</td>
                   <td className="py-1.5 pr-3">
-                    {g.cases.join(", ")}
+                    {/* Each name kept whole: a line may break between cases, never inside "2-1". */}
+                    {g.cases.map((c, k) => (
+                      <span key={c}>
+                        {k > 0 && ", "}
+                        <span className="whitespace-nowrap">{c}</span>
+                      </span>
+                    ))}
                     {g.offCase > 0 && <span className="text-zinc-500">{g.cases.length ? ", " : ""}{g.offCase} not on a case</span>}
                   </td>
                   <td className="py-1.5 text-right tabular-nums">{g.count}</td>

@@ -130,7 +130,7 @@ export async function PalletView({ viewer, id }: { viewer: Viewer; id: string })
               { tone: "none", label: "Not checked" },
               { tone: "empty", label: "No photo yet" },
             ]}
-            hint="Each case shows what any photo of it found, from above or from the side. The band along the base is that side's own result. Tap any of them to see what was found. Drag to turn the pallet; pinch or scroll to zoom."
+            hint="Each case shows what any photo of it found; the band along the base is that side's result. Tap for details, drag to turn, pinch or scroll to zoom."
           />
         </section>
       )}

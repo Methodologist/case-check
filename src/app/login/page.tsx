@@ -24,7 +24,7 @@ export default function LoginPage({ searchParams }: PageProps<"/login">) {
       <header className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
         <p className="text-zinc-600 dark:text-zinc-400">
-          Signing in lets the camera page save checks. The checks themselves run on the phone either way.
+          Sign in to save checks. They run on the phone either way.
         </p>
       </header>
       <Suspense fallback={null}>

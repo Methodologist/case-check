@@ -98,9 +98,9 @@ function Contacts({ initial }: { initial: AlertContact[] }) {
           Alert emails
         </h2>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
-          Each saved check that fails (or needs a look, if chosen) emails these people its photo and reasons. After an email
-          about a pallet, further problems on it for the next 10 minutes are held and listed in the next email and the
-          shift report, so one bad pallet doesn&apos;t flood inboxes. Shift reports go to everyone with reports on.
+          A failed check (or one to review, if chosen) emails these people its photo and reasons. Further problems on the same pallet
+          within 10 minutes wait for the next email, so one bad pallet doesn&apos;t flood inboxes. Shift reports go to everyone with
+          reports on.
         </p>
       </div>
 

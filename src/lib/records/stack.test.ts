@@ -396,10 +396,10 @@ describe("case size set by the owner", () => {
     const across = scene.boxes.find((b) => b.id === "pallet")!.sx / 3;
     expect(scene.layerH / across).toBeCloseTo(222 / 152, 3);
     expect(scene.heightNote).toBe(
-      "Cases drawn at the case size set: 152 × 286 × 222 mm (length × width × height, as they sit). The side photos measure the cases 0.4 times as tall as that: check the height.",
+      "Drawn at 152 × 286 × 222 mm (length × width × height, as they sit). The side photos measure the cases 0.4 times as tall as that: check the height.",
     );
     const alone = palletScene(buildStack({ layersPlanned: 3 }, layers), caseSize);
-    expect(alone.heightNote).toBe("Cases drawn at the case size set: 152 × 286 × 222 mm (length × width × height, as they sit).");
+    expect(alone.heightNote).toBe("Drawn at 152 × 286 × 222 mm (length × width × height, as they sit).");
   });
 
   it("draws the pallet at its real size, in metres", () => {
@@ -468,7 +468,7 @@ describe("case size set by the owner", () => {
     const label = palletScene(buildStack({ layersPlanned: 3 }, layers), { lengthMm: 286, widthMm: 222, heightMm: 152 });
     expect(label.layerH).toBeCloseTo(0.152, 6);
     expect(label.heightNote).toBe(
-      "Cases drawn at the case size set: 286 × 222 × 152 mm (length × width × height, as they sit). From above, the cases look 1.9 times as long as they are wide, like their 286 × 152 mm side: if they stand on it, enter 286 × 152 × 222 mm.",
+      "Drawn at 286 × 222 × 152 mm (length × width × height, as they sit). From above, the cases look 1.9 times as long as they are wide, like their 286 × 152 mm side: if they stand on it, enter 286 × 152 × 222 mm.",
     );
   });
 
@@ -484,7 +484,7 @@ describe("case size set by the owner", () => {
     expect(scene.layerH).toBeCloseTo(0.222, 6);
     const wood = scene.boxes.find((b) => b.id === "pallet")!;
     expect([wood.sx, wood.sz].map((v) => Math.round(v * 1000))).toEqual([456, 858]);
-    expect(scene.heightNote).toMatch(/^Cases drawn at the case size set: 152 × 286 × 222 mm/);
+    expect(scene.heightNote).toMatch(/^Drawn at 152 × 286 × 222 mm/);
     expect(hotspotScene(h).layerH).toBe(LAYER_H);
   });
 

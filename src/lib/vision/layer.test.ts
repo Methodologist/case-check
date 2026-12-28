@@ -160,7 +160,7 @@ describe("analyzeLayer", () => {
   it("says which markers are missing or out of order", () => {
     const cases = photoOfLayer({});
     const a = analyzeLayer(cases, markersAt(cam, [0, 1, 3]), layer, pallet, photo);
-    expect(a.ok === false && a.reason).toMatch(/Marker 2 not found/);
+    expect(a.ok === false && a.reason).toMatch(/Corner marker 2 not in view/);
     const swapped = markersAt(cam).map((m) => ({ ...m, id: [0, 3, 2, 1][m.id] }));
     const b = analyzeLayer(cases, swapped, layer, pallet, photo);
     expect(b.ok === false && b.reason).toMatch(/aren't in order/);

@@ -94,8 +94,8 @@ export function damageFinding(score: number, who?: string, lowest = score): Find
   const unsteady = score > L.fail && v === "review";
   const shown = overLimit(score, v === "fail" ? L.fail : L.review, 2);
   const text = unsteady
-    ? `amage model score ${shown}, but ${lowest.toFixed(2)} with the case framed a little differently, so not rejected (review above ${L.review}, reject above ${L.fail} every way)`
-    : `amage model score ${shown} (review above ${L.review}, reject above ${L.fail})`;
+    ? `amage score ${shown}, but ${lowest.toFixed(2)} framed a little differently, so review (fail needs every framing above ${L.fail})`
+    : `amage score ${shown} (${v === "fail" ? `fail above ${L.fail}` : `review above ${L.review}`})`;
   return { code: "damage", verdict: v, detail: who ? `${who}: d${text}` : `D${text}` };
 }
 

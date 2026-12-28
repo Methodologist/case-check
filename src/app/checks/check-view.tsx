@@ -17,7 +17,7 @@ import { focusOfCheck } from "@/lib/checks/focus";
 import { pictureUrl } from "@/lib/checks/saved";
 import { isDemoPath } from "@/lib/demo-paths";
 import { inPageOrder, neighbours } from "@/lib/records/photo-order";
-import { FACE_LABEL } from "@/lib/records/verification";
+import { FACE_LABEL, type Face } from "@/lib/records/verification";
 import { FINDING_LABELS } from "@/lib/results/judge";
 import type { Verdict } from "@/lib/results/types";
 import { deleteCheck } from "./[id]/actions";
@@ -26,6 +26,10 @@ import { ConfirmParts } from "./[id]/confirm-parts";
 import { type Step, StepArrows } from "./step-arrows";
 
 type PalletReport = NonNullable<Awaited<ReturnType<typeof palletReport>>>;
+
+/** A side's name that can't be read as a direction: "Back side", not "Back" (next to an arrow, that means "go back"). */
+const sideName = (face: Face) => (FACE_LABEL[face].endsWith("side") ? FACE_LABEL[face] : `${FACE_LABEL[face]} side`);
+const isFace = (v: unknown): v is Face => typeof v === "string" && Object.hasOwn(FACE_LABEL, v);
 
 /** The pallet's photos before and after this one, in its page's order, as links that keep the way back. */
 function stepsAround(report: PalletReport | null, id: string, link: Viewer["link"], from: string) {
@@ -36,7 +40,7 @@ function stepsAround(report: PalletReport | null, id: string, link: Viewer["link
   const step = (c: (typeof seq)[number] | null): Step | null =>
     c && {
       href: withFrom(link(`/checks/${c.id}`), from),
-      label: c.kind === "layer" && c.layer !== null ? `Layer ${c.layer}` : c.face ? FACE_LABEL[c.face] : c.stage.charAt(0).toUpperCase() + c.stage.slice(1),
+      label: c.kind === "layer" && c.layer !== null ? `Layer ${c.layer}` : c.face ? sideName(c.face) : c.stage.charAt(0).toUpperCase() + c.stage.slice(1),
     };
   return { prev: step(at.prev), next: step(at.next), at: at.index + 1, total: at.total };
 }
@@ -99,7 +103,7 @@ export async function CheckView({ viewer, id, from }: { viewer: Viewer; id: stri
       <BackLinks back={back} pallet={pallet} link={link} />
       <header className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">
-          {KIND_LABEL[r.kind]} check{r.layer ? `, layer ${r.layer}` : ""}
+          {KIND_LABEL[r.kind]} check{r.layer ? `, layer ${r.layer}` : r.kind === "pallet" && isFace(d.side) ? `, ${sideName(d.side).toLowerCase()}` : ""}
         </h1>
         <p className="flex flex-wrap items-center gap-3 text-zinc-600 dark:text-zinc-400">
           <VerdictBadge verdict={r.verdict} />

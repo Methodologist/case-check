@@ -184,7 +184,7 @@ function topShape(layers: StackModel["layers"]): number | null {
 
 const fit = (shape: number, a: number, b: number) => Math.abs(Math.log(Math.max(a, b) / Math.min(a, b) / shape));
 
-const sizeNote = (c: CaseSize) => `Cases drawn at the case size set: ${c.lengthMm} × ${c.widthMm} × ${c.heightMm} mm (length × width × height, as they sit).`;
+const sizeNote = (c: CaseSize) => `Drawn at ${c.lengthMm} × ${c.widthMm} × ${c.heightMm} mm (length × width × height, as they sit).`;
 
 /**
  * Whether the cases sit the way the size was typed: a case's label gives its three sides, not which one stands up, but

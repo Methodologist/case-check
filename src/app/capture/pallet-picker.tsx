@@ -335,8 +335,7 @@ export function PalletPicker({
           </button>
           {caseNote}
           <p className="basis-full text-zinc-500">
-            How many cases long and wide each layer is, is read from the layer photos. Layers is how many the pallet will have, so the
-            camera knows when it is complete.
+            Cases long and wide are read from the layer photos. Layers tells the camera when the pallet is complete.
           </p>
         </div>
       )}
@@ -344,8 +343,8 @@ export function PalletPicker({
         {pallet
           ? `Photos are saved as the ${stageOf(kind, pallet.flow)} of ${pallet.label}.`
           : group
-            ? `Start a session to save photos to ${group.name}. Each session is one pallet, kept with its own photos and result.`
-            : "Photos are saved on their own. Pick a saved pallet, or make a new one, to check pallets session by session."}
+            ? `Start a session to save photos to ${group.name}: one pallet, with its own photos and result.`
+            : "Photos are saved on their own. Pick or make a pallet to group them."}
       </p>
       {error && <p className="text-red-700 dark:text-red-400">{error}</p>}
     </fieldset>

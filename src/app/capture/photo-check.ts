@@ -2,7 +2,7 @@
  * Checking one photo, here in the browser: the models and OpenCV, then how the cases sit and whether
  * they look damaged. The camera page runs it on every new photo; re-checking a saved one runs the same.
  */
-import { caseFor, cleanText, finderShapeFor, MAX_CODES, notReadShapes, quadCentre, roundQuad, type SeenCode, type UnreadCode } from "@/lib/checks/codes";
+import { caseFor, cleanText, finderShapeFor, fullOutline, labelled, MAX_CODES, notReadShapes, quadCentre, roundQuad, sameLabel, type SeenCode, type UnreadCode } from "@/lib/checks/codes";
 import { LIMITS, overLimit } from "@/lib/results/judge";
 import { layerPattern, PATTERNS } from "@/lib/results/patterns";
 import type { CheckKind, Finding, Verdict } from "@/lib/results/types";
@@ -125,6 +125,8 @@ function buildCheck(
   layerNo: number,
   savedNames?: SavedNames,
 ): PhotoCheck {
+  // Layer photos show only tops: each case is checked and drawn whole (layerTops).
+  if (kind === "layer") result = layerTops(result);
   // Stack photos: fit the load's grid first, so the pallet or floor isn't judged as a case and a
   // case the model outlined in two pieces is checked as one.
   const grid = kind === "pallet" ? applyStackGrid(result) : null;
@@ -280,14 +282,14 @@ function checkOrientation(
         orientationNote: null,
       };
     }
-    layerNote = `${out.reason} Comparing the cases with each other instead.`;
+    layerNote = `${out.reason} Cases compared with each other instead.`;
   }
 
   if (result.cartons.length < 2) return { orientation: null, orientationNote: layerNote };
 
   // 1. Faces: neighbouring fronts in a row should touch, with no side face showing between them. From
-  // above (a layer compared case to case), only the tops show: no side faces (topsOnly).
-  const faces = faceAlignment(kind === "layer" ? topsOnly(result.cartons) : result.cartons, result.width, (a, b) => seamBetween(result, a, b));
+  // above (a layer compared case to case), only the tops show: buildCheck took them whole (layerTops).
+  const faces = faceAlignment(result.cartons, result.width, (a, b) => seamBetween(result, a, b));
   // 2. Tilt: each front face (or clean outline) against the angle most cases share.
   const rel = result.cartons.length >= MIN_RELATIVE_CASES ? relativeAngles(result.cartons) : null;
 
@@ -378,16 +380,13 @@ function checkOrientation(
   if ((unchecked || faces.unclear.length || tooSmall) && verdict === "pass") verdict = "review";
   const pairs = faces.gaps.length;
   const summary =
-    `Alignment: ${plural(pairs, "neighbouring pair")} of fronts checked in ${plural(faces.rows.filter((r) => r.length > 1).length, "row")}` +
-    (rel ? `, ${plural(rel.compared, "front")} compared for tilt` : "") +
-    (findings.length ? `; ${plural(outOfLine.size, "case")} out of line` : "; all flush and square to each other") +
-    (unchecked ? `. ${plural(unchecked, "case")} couldn't be checked, so a person should look` : "") +
-    (tooSmall
-      ? `. ${plural(tooSmall, "case")} ${tooSmall === 1 ? "is" : "are"} too small in the photo to measure gaps between fronts; ` +
-        "move closer so each case fills more of the picture"
-      : "") +
+    `Alignment: ${plural(pairs, "gap")} between fronts` +
+    (rel ? ` and ${plural(rel.compared, "front")} for tilt` : "") +
+    (findings.length ? `; ${plural(outOfLine.size, "case")} out of line` : "; all flush and square") +
+    (unchecked ? `. ${plural(unchecked, "case")} not checked: look at ${unchecked === 1 ? "it" : "them"}` : "") +
+    (tooSmall ? `. ${plural(tooSmall, "case")} too small to measure gaps: move closer` : "") +
     (faces.unclear.length
-      ? `. ${plural(faces.unclear.length, "end case")} (${faces.unclear.map(name).join(", ")}) show${faces.unclear.length === 1 ? "s" : ""} an outer side the camera may have seen round; photograph from in front of ${faces.unclear.length === 1 ? "it" : "them"} to check`
+      ? `. End case${faces.unclear.length === 1 ? "" : "s"} ${faces.unclear.map(name).join(", ")} may show a side seen at an angle: photograph from in front`
       : "");
   return { orientation: { basis: "relative", verdict, summary, findings, marks, planned: [], gaps }, orientationNote: layerNote };
 }
@@ -424,14 +423,35 @@ export async function checkPhoto(
   // The finder's corners are in the photo's pixels: as shares of it, like the codes read.
   const shapes = cv.ok && cv.r.width && cv.r.height ? (cv.r.codeShapes ?? []).map((sh) => shapeShare(sh, cv.r.width, cv.r.height)) : [];
   // Labels found, read or not, are left out when the cases' edges, faces and angles are measured: their
-  // sharp edges would otherwise pass for the case's own (see lib/vision/labels.ts).
-  const labels = [...(read.ok ? read.r.map((c) => roundQuad(c.corners)) : []), ...shapes.filter((sh) => sh.corners.length === 4).map((sh) => roundQuad(sh.corners))];
+  // sharp edges would otherwise pass for the case's own (see lib/vision/labels.ts). With no code read, the cases
+  // are taken as unlabelled, so the finder's shapes (stretch wrap, tape) are measured over like the rest.
+  const readCorners = read.ok ? read.r.map((c) => roundQuad(c.corners)) : [];
+  // A finder's shape on a 2-D code read is left out: the code's corners already cover it, and beside other QR codes
+  // the shape can be two codes joined, which would hide parts of the cases' edges.
+  const wholeRead = read.ok ? read.r.filter((c) => fullOutline(c.format)).map((c) => roundQuad(c.corners)) : [];
+  const finderLabels = labelled(readCorners)
+    ? shapes
+        .filter((sh) => sh.corners.length === 4)
+        .map((sh) => roundQuad(sh.corners))
+        .filter((q) => !wholeRead.some((r) => sameLabel(r, q)))
+    : [];
+  const labels = [...readCorners, ...finderLabels];
   const cases = withoutLabels(result, labels);
   const check = cv.ok
     ? buildCheck(kind, cases, cv.r.markers, cv.r.sharpness, markerMm, null, layer, savedNames)
     : buildCheck(kind, cases, [], null, markerMm, cv.message, layer, savedNames);
   if (!read.ok) return { ...check, codes: null, codesNote: `Barcodes and QR codes couldn't be read (${read.message}).`, codesUnread: [] };
   return { ...check, ...codesOnCases(read.r, shapes, check), codesNote: null };
+}
+
+/**
+ * A layer photo's cases as tops only. Seen from above no side face shows, so a "crease" the face
+ * split found is tape or print across the top (its bright edge reads as one), never the edge of a
+ * second face. Left in, it cut the drawn box, the tilt and the slot fit off at the tape: each case is
+ * taken whole, its angle from the whole outline.
+ */
+export function layerTops(result: CartonResult): CartonResult {
+  return { ...result, cartons: topsOnly(result.cartons).map((c) => ({ ...c, frontEdge: c.edge })) };
 }
 
 const shapeShare = (sh: CodeShape, w: number, h: number) => ({ kind: sh.kind, corners: sh.corners.map((p) => ({ x: p.x / w, y: p.y / h })) });
@@ -453,15 +473,19 @@ export function codesOnCases(
   };
   const seen = shapes.filter((sh) => sh.corners.length === 4).map((sh) => ({ kind: sh.kind, quad: roundQuad(sh.corners) }));
   const readQuads = read.slice(0, MAX_CODES).map((c) => roundQuad(c.corners));
-  // Outlined where the finder saw the label when it did (the whole label, not the reader's line across a barcode).
+  // A barcode is outlined where the finder saw the label when it did (the whole label, not the reader's line
+  // across it); a 2-D code where the reader found it, which is already the whole code (fullOutline).
   const codes = read.slice(0, MAX_CODES).map((c, i) => ({
     format: c.format.slice(0, 40),
     text: cleanText(c.text),
     case: caseAt(c.at),
-    quad: finderShapeFor(readQuads[i], seen)?.quad ?? readQuads[i],
+    quad: (fullOutline(c.format) ? undefined : finderShapeFor(readQuads[i], seen)?.quad) ?? readQuads[i],
   }));
-  const codesUnread = notReadShapes(seen, readQuads)
-    .slice(0, MAX_CODES)
-    .map((sh) => ({ ...sh, case: caseAt(quadCentre(sh.quad)) }));
+  // Nothing read: the cases are taken as unlabelled, so no shape is called an unreadable label.
+  const codesUnread = labelled(codes)
+    ? notReadShapes(seen, readQuads)
+        .slice(0, MAX_CODES)
+        .map((sh) => ({ ...sh, case: caseAt(quadCentre(sh.quad)) }))
+    : [];
   return { codes, codesUnread };
 }

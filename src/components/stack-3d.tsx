@@ -42,8 +42,8 @@ const LEAD_MAX_PX = 160;
 
 /** What each mark on a case means; the same on every pallet. */
 const MARKS =
-  "Splat: damage, where on the case it was seen (a soft wash over the face when the spot wasn't saved). Glowing edge: a gap between the two cases there. " +
-  "On an average, stronger and wider means on more pallets. A case coloured all over is turned (↻), off its planned slot (↔) or has another problem of the whole case. Outline: missing.";
+  "Splat: damage. Glowing edge: a gap. Whole case coloured: turned (↻), off its slot (↔) or another whole-case problem. Outline: missing. " +
+  "On an average, a stronger mark means more pallets.";
 
 /** How far a pulled-out layer rises off the ones below, and how much further the ones above it lift away. */
 const LIFT = { below: 0.1, above: 0.32 };
@@ -679,7 +679,7 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
         ))}
       </ul>
       {(scene.patches.length > 0 || scene.boxes.some((b) => b.outline || b.signs?.length)) && <p className="text-sm text-zinc-500">{MARKS}</p>}
-      {scene.heightNote && <p className="text-sm text-zinc-500">{scene.heightNote}</p>}
+      {scene.heightNote && !isDemoPath(here) && <p className="text-sm text-zinc-500">{scene.heightNote}</p>}
 
       <div aria-live="polite" className="min-h-16 text-sm">
         {picked ? (
@@ -701,7 +701,7 @@ export function Stack3D({ scene, label, legend, hint }: { scene: Scene; label: s
             {open !== null && <p className="text-zinc-500">Layer {open + 1} is pulled out. Tap off the pallet to put it back.</p>}
           </div>
         ) : (
-          <p className="text-zinc-500">{hint} Tapping a case also pulls its layer out for a closer look.</p>
+          <p className="text-zinc-500">{hint} Tapping a case also lifts its layer out.</p>
         )}
       </div>
 

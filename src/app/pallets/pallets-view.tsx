@@ -69,10 +69,8 @@ export async function PalletsView({ viewer, sp }: { viewer: Viewer; sp: Search }
         )}
       </div>
       <p className="text-zinc-600 dark:text-zinc-400">
-        Palletizing and depalletizing each have their own models. One model per size (length × width × height, in cases), and per case size where pallets of one size have different cases: the
-        average of every pallet in the sessions beside it, drawn at its case size where that is set. Open a session for the
-        average of its own pallets, and a pallet there to see it alone. {demo ? "Each layer's length and width" : "Until you set a size, its length and width"} are
-        read from the photos. Each case counts once per pallet, by its worst photo{demo ? "" : "; archived pallets are left out"}.
+        One map per pallet size (cases long × wide × high) and case size, averaging its pallets. Each case counts once per pallet, at
+        its worst photo.{demo ? "" : " Until you set a size, it is read from the photos; archived pallets are left out."}
       </p>
       {flows.length === 0 && <p className="text-zinc-600 dark:text-zinc-400">No pallets yet.</p>}
       {flows.map((f) => (
@@ -90,8 +88,8 @@ export async function PalletsView({ viewer, sp }: { viewer: Viewer; sp: Search }
 
 /** What each kind of cell is called, as a section heading. */
 const FLOW_SECTION: Record<Flow, { title: string; note: string }> = {
-  build: { title: "Palletizing", note: "Pallets being built: each layer from above as it is placed, then the finished pallet's sides." },
-  breakdown: { title: "Depalletizing", note: "Incoming pallets being broken down: the sides on arrival, then each layer from the top before it is picked." },
+  build: { title: "Palletizing", note: "Each layer from above as it's placed, then the four sides." },
+  breakdown: { title: "Depalletizing", note: "The four sides on arrival, then each layer from the top before it's picked." },
 };
 
 /** One kind of cell's pallets: a model and sessions per pallet size, from its own pallets' photos only. */
@@ -155,8 +153,7 @@ function ArchivedList({ pallets }: { pallets: Row[] }) {
         </Link>
       </div>
       <p className="text-sm text-zinc-600 dark:text-zinc-400">
-        Archived pallets keep their checks and photos but are left out of the camera page and the problem map. Open one to restore or
-        delete it.
+        Archived pallets keep their checks and photos but leave the camera page and the maps. Open one to restore or delete it.
       </p>
       {pallets.length ? (
         <ul className="panel px-4 py-1 text-sm">

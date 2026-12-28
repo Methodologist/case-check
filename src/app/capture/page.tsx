@@ -9,8 +9,8 @@ export default function CapturePage() {
       <header className="flex max-w-3xl flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Camera</h1>
         <p className="text-zinc-600 dark:text-zinc-400">
-          Pick what you are checking, point the camera at it and take a photo. The photo is checked here on the phone:
-          the model finds and outlines every case. Photos stay on this device for this session only.
+          Pick a pallet, then take each step&apos;s photo. Each one is checked here on the phone and, when you&apos;re signed in, saved to
+          the pallet.
         </p>
       </header>
       <CaptureClient />

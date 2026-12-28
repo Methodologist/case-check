@@ -153,9 +153,9 @@ export function VerificationBar({
         <h2 className="font-medium">{name}</h2>
         <p className="text-zinc-600 dark:text-zinc-400">
           {pallet.flow === "build"
-            ? "A guided set of photos that confirms the whole pallet: each layer from above as it is placed, then each of the four sides at the end of the line."
-            : "A guided set of photos for an incoming pallet: each of the four sides on arrival, then each layer from the top down, before it is picked."}{" "}
-          Each photo is saved to {pallet.label} and the next step comes up on its own.
+            ? "Each layer from above as it's placed, then the four sides at the end of the line."
+            : "The four sides on arrival, then each layer from the top down, before it's picked."}{" "}
+          Each photo saves to {pallet.label}; the next step comes up on its own.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {pallet.layersPlanned ? (

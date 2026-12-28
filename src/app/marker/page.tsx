@@ -32,8 +32,7 @@ export default function MarkerPage() {
       <header className="flex flex-col gap-2 print:hidden">
         <h1 className="text-2xl font-semibold tracking-tight">Markers to print</h1>
         <p className="text-zinc-600 dark:text-zinc-400">
-          The app measures in millimetres by finding one of these squares in the photo: it knows how big the black square
-          really is, so it can work out how many millimetres each pixel covers.
+          The app knows the black square&apos;s real size, so finding one in a photo tells it how many millimetres each pixel covers.
         </p>
         <ul className="list-disc pl-5 text-sm text-zinc-600 dark:text-zinc-400">
           <li>

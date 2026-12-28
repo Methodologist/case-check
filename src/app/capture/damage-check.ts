@@ -75,9 +75,9 @@ export function checkDamage(
   const judged = cases.filter((v): v is Verdict => v !== null);
   const small = n - judged.length - cutOff - joined;
   const skipped = [
-    small ? `${plural(small, "case")} too small in the photo to check; move closer so each case fills more of it` : "",
-    cutOff ? `${plural(cutOff, "case")} cut off by the edge of the photo, so not checked` : "",
-    joined ? `${plural(joined, "case")} outlined in two pieces, so not checked` : "",
+    small ? `${plural(small, "case")} too small to check: move closer` : "",
+    cutOff ? `${plural(cutOff, "case")} cut off at the photo's edge, not checked` : "",
+    joined ? `${plural(joined, "case")} outlined in two pieces, not checked` : "",
   ].filter(Boolean);
   if (!judged.length) {
     // Cases were found but none could be looked at: that needs a person, the same as one skipped
@@ -88,8 +88,8 @@ export function checkDamage(
   let verdict = worst(...judged) ?? "review";
   if (skipped.length && verdict === "pass") verdict = "review";
   const summary =
-    `Damage: ${plural(judged.length, "case")} checked` +
-    (flagged.length ? `; ${flagged.length} may be damaged (${flagged.join(", ")})` : ", none look damaged") +
+    `Damage: ` +
+    (flagged.length ? `${flagged.length} of ${plural(judged.length, "case")} may be damaged (${flagged.join(", ")})` : `${plural(judged.length, "case")} checked, none look damaged`) +
     (skipped.length ? `. ${skipped.join(". ")}` : "");
   return { damage: { verdict, summary, findings, cases }, damageNote: null };
 }

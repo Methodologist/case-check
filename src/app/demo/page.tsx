@@ -14,8 +14,7 @@ export default function DemoPalletsPage({ searchParams }: PageProps<"/demo">) {
         <p className="eyebrow">Records</p>
         <h1 className="text-3xl font-semibold tracking-tight">Pallets</h1>
         <p className="text-zinc-600 dark:text-zinc-400">
-          Pallets built and broken down, grouped by size, each with its sessions. A model shows where problems happened across
-          every pallet of that size; open a session, then a pallet, then any photo to see what the checks found.
+          Each pallet size has a 3D map of where its cases failed. Open a session, then a pallet, then any photo.
         </p>
       </header>
       <Suspense fallback={<p className="text-zinc-500">Loading pallets…</p>}>

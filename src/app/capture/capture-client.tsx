@@ -111,7 +111,7 @@ type CameraState = { status: "off" } | { status: "starting" } | { status: "on" }
 
 function describeError(e: unknown): string {
   if (typeof window !== "undefined" && !window.isSecureContext) {
-    return "The live camera only works on a secure (https) page. Use the button below to take a photo with the camera app instead.";
+    return "The live camera needs a secure (https) page. Use the button below to take a photo with the camera app.";
   }
   if (e instanceof DOMException) {
     if (e.name === "NotAllowedError") return "Camera permission was refused. Allow it in the browser's site settings and try again.";
@@ -428,12 +428,12 @@ export function CaptureClient() {
 
         {!cameraWanted && session?.signedIn && (
           <p className="panel p-4 text-sm text-zinc-600 dark:text-zinc-400">
-            {pallet ? "All steps are taken. Tap a step above to retake it, or finish this pallet and start the next." : "Pick a pallet or start a new one: its steps and the camera come up here."}
+            {pallet ? "All steps taken. Tap one to retake it, or finish this pallet and start the next." : "Pick a pallet or start one: its steps and the camera appear here."}
           </p>
         )}
         {session && !session.signedIn && (
           <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            Not signed in: try it here. Each photo is checked as a layer from above, on this device, and nothing is saved.
+            Not signed in: each photo is checked as a layer from above, on this device, and nothing is saved.
           </p>
         )}
 

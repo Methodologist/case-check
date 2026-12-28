@@ -2,8 +2,9 @@
  * Barcodes and QR codes read off a check's photo: how they are saved with the check (details.codes),
  * which case each one is on, and the list the pages show, grouped by what the code says, so a case
  * carrying a different code stands out. Also the codes OpenCV's finder saw where nothing could be read
- * (details.codesUnread), so a label that is there but unreadable shows as such. A list only: it never
- * changes the check's verdict.
+ * (details.codesUnread), so a label that is there but unreadable shows as such, but only on a photo where some
+ * code was read: with none read, the cases are taken as unlabelled (the finder also fires on stretch wrap's
+ * streaks and tape). A list only: it never changes the check's verdict.
  */
 import { z } from "zod";
 
@@ -47,11 +48,24 @@ export const unreadCode = z.object({ kind: z.enum(["barcode", "qr"]), case: z.st
 
 const savedUnread = z.array(unreadCode).max(MAX_CODES);
 
-/** The codes seen but not read with a check; empty when none (or saved before they were looked for). */
+/**
+ * The codes seen but not read with a check; empty when none (or saved before they were looked for), and empty
+ * when no code was read on the photo: then its cases are taken as unlabelled (see labelled).
+ */
 export function unreadOf(details: Record<string, unknown>): UnreadCode[] {
+  if (!labelled(codesOf(details))) return [];
   const parsed = savedUnread.safeParse(details.codesUnread);
   return parsed.success ? parsed.data : [];
 }
+
+/**
+ * Whether a photo's cases are labelled at all: some code was read on it. With none read, a shape the finder saw
+ * is taken as something else (stretch wrap's streaks, tape, print), not an unreadable label.
+ */
+export const labelled = (codes: readonly unknown[] | null | undefined): boolean => !!codes?.length;
+
+/** What a photo shows when no code was read on it. */
+export const NO_LABELS = "No labeled boxes shown";
 
 /** Corners kept to four decimals (a tenth of a pixel on a 1000-pixel photo). */
 export const roundQuad = (q: readonly { x: number; y: number }[]): Quad => q.map((p) => [Math.round(p.x * 1e4) / 1e4, Math.round(p.y * 1e4) / 1e4]);
@@ -82,6 +96,13 @@ export function sameLabel(a: Quad, b: Quad): boolean {
   const [ca, cb] = [quadCentre(a), quadCentre(b)];
   return Math.hypot(ca.x - cb.x, ca.y - cb.y) < 0.5 * Math.max(longSide(a), longSide(b));
 }
+
+/**
+ * Whether the reader's corners are the whole code: true for 2-D codes (QR, DataMatrix, Aztec, PDF417), false for a
+ * 1-D barcode, whose position is a line along the row read. Only the latter takes the finder's shape: beside other
+ * QR codes the finder can join parts of two into one shape that isn't either.
+ */
+export const fullOutline = (format: string): boolean => /QR|DataMatrix|Aztec|PDF417|MaxiCode/i.test(format);
 
 /** The finder's shape round a code that was read, if it found one: a fuller outline of the label than the reader's. */
 export const finderShapeFor = <T extends { quad: Quad }>(read: Quad, shapes: readonly T[]): T | undefined => shapes.find((s) => sameLabel(read, s.quad));
@@ -162,11 +183,14 @@ export interface CodeGroup {
   formats: string[];
   /** How many times it was read. */
   count: number;
-  /** The cases it was on, in the order read; codes on no case aren't listed here. */
+  /** The cases it was on, in their natural order (1-2 before 1-10; layers' cases before the sides'); codes on no case aren't listed here. */
   cases: string[];
   /** Read but not on any one case. */
   offCase: number;
 }
+
+/** Case names in reading order, numbers by value: 1-2 before 1-10, "Back 2" before "Back 10". */
+const byName = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
 
 /** Codes grouped by their text, the most common first (so the odd ones out come last). */
 export function groupCodes(codes: readonly SeenCode[]): CodeGroup[] {
@@ -179,13 +203,14 @@ export function groupCodes(codes: readonly SeenCode[]): CodeGroup[] {
     else if (!g.cases.includes(c.case)) g.cases.push(c.case);
     groups.set(c.text, g);
   }
+  for (const g of groups.values()) g.cases.sort(byName);
   return [...groups.values()].sort((a, b) => b.count - a.count || a.text.localeCompare(b.text));
 }
 
 /** One line for the list's heading. */
 export function codesHeadline(groups: readonly CodeGroup[]): string {
   const n = groups.reduce((s, g) => s + g.count, 0);
-  if (!n) return "No barcodes or QR codes read.";
+  if (!n) return NO_LABELS;
   if (groups.length === 1) return n === 1 ? "1 code read." : `${n} codes read, all the same.`;
   return `${n} codes read: ${groups.length} different.`;
 }
