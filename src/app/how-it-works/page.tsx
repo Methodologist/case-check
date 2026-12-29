@@ -210,7 +210,7 @@ export default function HowItWorksPage() {
         <h2 id="pipeline" className="text-xl font-semibold tracking-tight">
           From photo to result
         </h2>
-        <ol className="grid gap-3 md:grid-cols-5">
+        <ol className="grid gap-3 md:grid-cols-3">
           {STEPS.map((s, i) => (
             <li key={s.title} className="relative flex flex-col gap-2 border border-zinc-200 p-4 dark:border-zinc-800">
               <div className="flex items-center gap-2">
@@ -227,7 +227,8 @@ export default function HowItWorksPage() {
               {i < STEPS.length - 1 && (
                 <span
                   aria-hidden
-                  className="absolute -bottom-3 left-1/2 z-10 -translate-x-1/2 text-zinc-400 md:top-1/2 md:bottom-auto md:left-auto md:-right-3 md:translate-x-0 md:-translate-y-1/2"
+                  // Three to a row on wider screens: no arrow off the end of a row, the next row starts on the left.
+                  className={`absolute -bottom-3 left-1/2 z-10 -translate-x-1/2 text-zinc-400 md:top-1/2 md:bottom-auto md:left-auto md:-right-3 md:translate-x-0 md:-translate-y-1/2 ${i % 3 === 2 ? "md:hidden" : ""}`}
                 >
                   <span className="md:hidden">↓</span>
                   <span className="hidden md:inline">→</span>

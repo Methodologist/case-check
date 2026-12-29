@@ -10,7 +10,9 @@ function format(iso: string, withDate: boolean, timeZone?: string): string {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-    ...(withDate ? { month: "short", day: "numeric" } : {}),
+    // A date and time names its zone, so the server's UTC text and the browser's local text are about as wide:
+    // the line doesn't rewrap (and the page jump) when the browser swaps one for the other.
+    ...(withDate ? { month: "short", day: "numeric", timeZoneName: "short" } : {}),
   });
 }
 
@@ -22,7 +24,7 @@ export function LocalTime({ iso, withDate = false }: { iso: string; withDate?: b
   const text = useSyncExternalStore(
     noSubscribe,
     () => format(iso, withDate),
-    () => `${format(iso, withDate, "UTC")} UTC`,
+    () => (withDate ? format(iso, true, "UTC") : `${format(iso, false, "UTC")} UTC`),
   );
   return (
     <time dateTime={iso} className="tabular-nums">

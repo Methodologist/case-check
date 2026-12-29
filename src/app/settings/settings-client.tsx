@@ -4,6 +4,7 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import { LocalTime } from "@/components/local-time";
 import type { AccessKey, AlertContact, NotifyOn } from "@/lib/checks/settings";
 import type { LineProfile } from "@/lib/plc/profile";
+import { setVoiceSetting, useVoiceSetting } from "@/components/voice/voice-setting";
 import { Lines } from "./lines";
 import { TwoFactor } from "./two-factor";
 
@@ -38,6 +39,7 @@ export function SettingsClient({
   return (
     <>
       <TwoFactor on={secured} onChange={setSecured} />
+      <Voice />
       <Contacts initial={initialContacts} />
       {initialLines ? (
         <Lines initial={initialLines} names={lineNames} />
@@ -46,6 +48,40 @@ export function SettingsClient({
       )}
       <Keys initial={initialKeys} needCode={secured !== false} />
     </>
+  );
+}
+
+/** The voice assistant's switches: kept on this device, so each phone decides for itself. */
+function Voice() {
+  const enabled = useVoiceSetting("enabled");
+  const speak = useVoiceSetting("speak");
+  return (
+    <section aria-labelledby="voice" className="panel flex flex-col gap-4 p-5">
+      <div className="flex flex-col gap-1">
+        <h2 id="voice" className="text-xl font-semibold tracking-tight">
+          Voice questions
+        </h2>
+        <p className="text-sm text-zinc-600 dark:text-zinc-400">
+          A mic button in the corner of every page: tap it and ask about your pallets and checks, such as &ldquo;How did the line run last
+          night?&rdquo;. Claude answers from your own saved checks only, and can&apos;t change anything. Your words are turned into text by
+          this browser&apos;s speech recognition, which may send the audio to Google or Apple; typing works too. On this device only.
+        </p>
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={enabled} onChange={(e) => setVoiceSetting("enabled", e.target.checked)} className="size-4" />
+        Show the mic button
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={speak}
+          disabled={!enabled}
+          onChange={(e) => setVoiceSetting("speak", e.target.checked)}
+          className="size-4"
+        />
+        Read answers aloud
+      </label>
+    </section>
   );
 }
 

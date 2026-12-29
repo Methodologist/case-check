@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect } from "react";
 import { isDemoPath } from "@/lib/demo-paths";
 
 type Item = { href: string; label: string };
@@ -27,5 +28,12 @@ const DEMO_NAV: readonly Item[] = [
 /** The links with the current page marked: reads the URL, so it sits in a Suspense with NavItems as its fallback. */
 export function NavLinks({ items }: { items: readonly Item[] }) {
   const path = usePathname();
+  // On a phone the row of links swipes sideways: bring the current page's link into view.
+  useEffect(() => {
+    const on = document.querySelector<HTMLElement>(".nav-scroll [aria-current='page']");
+    const row = on?.parentElement;
+    if (!on || !row || row.scrollWidth <= row.clientWidth) return;
+    row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+  }, [path]);
   return <NavItems items={isDemoPath(path) ? DEMO_NAV : items} path={path} />;
 }

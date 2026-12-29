@@ -123,6 +123,21 @@ body {
   color: #a1a1aa;
   transition: color 120ms, background-color 120ms;
 }
+.nav-scroll {
+  scrollbar-width: none;
+}
+.nav-scroll::-webkit-scrollbar {
+  display: none;
+}
+/* Faded ends hint that the row of links swipes when it is wider than the screen. */
+@media (max-width: 63.99rem) {
+  .nav-scroll {
+    mask-image: linear-gradient(to right, transparent, #000 1rem, #000 calc(100% - 1rem), transparent);
+  }
+}
+.nav-link {
+  flex: none;
+}
 .nav-link:hover {
   color: #fff;
   background: rgba(255, 255, 255, 0.05);

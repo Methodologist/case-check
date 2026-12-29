@@ -6,6 +6,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { backendEnv } from "@/lib/backend/server";
 import { signOut } from "./login/actions";
 import { NavItems, NavLinks } from "./nav-links";
+import { VoiceAssistant } from "@/components/voice/voice-assistant";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -61,6 +62,14 @@ async function Account() {
   );
 }
 
+/** The mic button, for signed-in visitors only (it reads their checks); like Account, it only looks for the cookie. */
+async function SignedInVoice() {
+  const jar = await cookies();
+  if (!backendEnv()) return null;
+  const signedIn = jar.getAll().some((c) => c.name.endsWith("amplifygen3.session_token") && c.value);
+  return signedIn ? <VoiceAssistant /> : null;
+}
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
@@ -76,15 +85,21 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <img src="/icons/icon-192.png" alt="" width={24} height={24} className="size-6" />
               Case check
             </Link>
-            <Suspense fallback={<NavItems items={NAV} />}>
-              <NavLinks items={NAV} />
-            </Suspense>
+            {/* On phones and tablets the links get their own row, one line that swipes sideways, after the account button. */}
+            <div className="nav-scroll relative order-last -mx-4 flex w-[calc(100%+2rem)] gap-1 overflow-x-auto px-3 lg:order-none lg:mx-0 lg:w-auto lg:overflow-visible lg:px-0">
+              <Suspense fallback={<NavItems items={NAV} />}>
+                <NavLinks items={NAV} />
+              </Suspense>
+            </div>
             <Suspense fallback={null}>
               <Account />
             </Suspense>
           </nav>
         </header>
         {children}
+        <Suspense fallback={null}>
+          <SignedInVoice />
+        </Suspense>
       </body>
     </html>
   );
