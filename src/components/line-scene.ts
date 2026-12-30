@@ -20,9 +20,19 @@ export const ST = [{ x: -2.0, z: 1.2 }, { x: 2.0, z: 1.2 }] as const;
 /** Pallet conveyor height, and the line the conveyor runs along. */
 export const H = 0.45;
 export const LINE_Z = 4.45;
-/** The side check (camera 3) and the wrapper, along the pallet conveyor. */
-export const SC = { x: 7.0, z: LINE_Z, pivotY: 3.6, r: 1.9 } as const;
+/**
+ * The side check (camera 3) and the wrapper, along the pallet conveyor. Camera 3 hangs `drop` below the boom's pivot,
+ * at the middle of a loaded pallet's height, about 1.6 m from its face at radius `r`: far enough to take a whole side.
+ */
+export const SC = { x: 7.0, z: LINE_Z, pivotY: 3.6, r: 2.5, drop: 2.4 } as const;
 export const WR = { x: 11.5, z: LINE_Z } as const;
+/** The height of the middle of a loaded pallet (five layers), which camera 3 aims at. */
+export const MID = H + (PALLET.h + 5 * CASE.h) / 2;
+/**
+ * The infeed's accumulation conveyor: cases queue nose to tail, the front one at the robot's pick point, and the
+ * queue moves up one place each time the robot picks.
+ */
+export const INFEED = { pickZ: -2.15, pitch: 0.45, n: 12 } as const;
 /** Camera 2's height above the floor. */
 export const CAM_H = 4.1;
 /** Which way the robot faces: the infeed's pick point, or over a station. */
@@ -45,10 +55,18 @@ export interface LineHandles {
   wrapArm: Obj;
   /** Cases on the infeed, front first, to move along it. */
   infeed: Obj[];
-  /** The pallet followed through the line: built at station A, its top layer's nine cases (shown one by one), its film. */
+  /** The pallet followed through the line: built at station A, its five layers of nine cases (shown one by one), its film. */
   mover: Obj;
-  topLayer: Obj[];
+  layers: Obj[][];
   film: Obj;
+  /** The case in the robot's gripper, hidden once it is set down. */
+  held: Obj;
+  /**
+   * Moves the arm, the turret already turned: the shoulder and elbow bend so the gripper is `r` out from the robot's
+   * axis with the top of a held case at height `top`; the parallel links keep the wrist level, and the wrist turns so
+   * a held case faces `turn` (radians, about the vertical, in the scene).
+   */
+  armTo(r: number, top: number, turn: number): void;
   /** Camera 2's lights over station A, to flash when it takes the photo. */
   flash: StdMat;
 }
@@ -67,7 +85,8 @@ export function buildLine(
     return m;
   };
 
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x6d756f, 1.5));
+  // Soft sky light; the view adds studio reflections (an environment map) for the paint and steel to catch.
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x6d756f, 0.8));
   const sun = new THREE.DirectionalLight(0xffffff, 1.8);
   sun.position.set(-8, 16, 10);
   sun.castShadow = true;
@@ -77,14 +96,18 @@ export function buildLine(
   scene.add(sun);
 
   const mat = {
-    floor: M(FLOOR, { roughness: 0.6 }),
+    floor: M(0xffffff, { roughness: 0.5, envMapIntensity: 0.3, transparent: true, depthWrite: false }),
     line: M(0xf2c94c),
-    steel: M(0x8f9aa6, { metalness: 0.4, roughness: 0.5 }),
-    frame: M(0x4b5560, { metalness: 0.3 }),
-    roller: M(0xb7c0c9, { metalness: 0.5, roughness: 0.4 }),
-    conv: M(0x5d6874, { metalness: 0.3 }),
-    robot: M(0xf0b429, { roughness: 0.55 }),
-    robotDark: M(0x34383d),
+    steel: M(0x8f9aa6, { metalness: 0.6, roughness: 0.4 }),
+    frame: M(0x4b5560, { metalness: 0.4, roughness: 0.55 }),
+    roller: M(0xc3cad2, { metalness: 0.85, roughness: 0.3 }),
+    conv: M(0x5d6874, { metalness: 0.4, roughness: 0.55 }),
+    // glossy industrial-yellow paint, black servo motors, bright steel, a dark pedestal
+    robot: M(0xf5c400, { roughness: 0.32, metalness: 0.05 }),
+    robotDark: M(0x2a2c30, { roughness: 0.5, metalness: 0.4 }),
+    motor: M(0x141518, { roughness: 0.35, metalness: 0.6 }),
+    chrome: M(0xd5dae1, { roughness: 0.22, metalness: 0.9 }),
+    pedestal: M(0x3a3d42, { roughness: 0.6, metalness: 0.3 }),
     pallet: M(0xb8935a),
     caseM: M(0xd8b98a),
     tape: M(0xc4a170),
@@ -135,11 +158,43 @@ export function buildLine(
     parent.add(o);
   };
 
-  // ---- floor, walkway lines ----
-  const floor = new THREE.Mesh(keepG(new THREE.PlaneGeometry(44, 30)), mat.floor);
+  // ---- floor: polished epoxy with a faint metre grid, fading out at its edges into the page ----
+  const FLOOR_W = 64, FLOOR_D = 44, PX = 32; // metres, and texture pixels a metre
+  if (typeof document !== "undefined") {
+    const paint = document.createElement("canvas");
+    paint.width = FLOOR_W * PX;
+    paint.height = FLOOR_D * PX;
+    const g = paint.getContext("2d");
+    const fade = document.createElement("canvas");
+    fade.width = fade.height = 256;
+    const f = fade.getContext("2d");
+    if (g && f) {
+      g.fillStyle = `#${FLOOR.toString(16).padStart(6, "0")}`;
+      g.fillRect(0, 0, paint.width, paint.height);
+      for (let m = 0; m <= Math.max(FLOOR_W, FLOOR_D); m++) {
+        g.fillStyle = m % 5 === 0 ? "#66746d" : "#71807a";
+        const t = m % 5 === 0 ? 3 : 2;
+        if (m <= FLOOR_W) g.fillRect(m * PX - t / 2, 0, t, paint.height);
+        if (m <= FLOOR_D) g.fillRect(0, m * PX - t / 2, paint.width, t);
+      }
+      const r = f.createRadialGradient(128, 128, 0, 128, 128, 128);
+      r.addColorStop(0, "#fff");
+      r.addColorStop(0.55, "#fff");
+      r.addColorStop(1, "#000");
+      f.fillStyle = r;
+      f.fillRect(0, 0, 256, 256);
+      const map = keepG(new THREE.CanvasTexture(paint));
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 8;
+      mat.floor.map = map;
+      mat.floor.alphaMap = keepG(new THREE.CanvasTexture(fade));
+    }
+  }
+  const floor = new THREE.Mesh(keepG(new THREE.PlaneGeometry(FLOOR_W, FLOOR_D)), mat.floor);
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(5, 0, 1);
   floor.receiveShadow = true;
+  floor.renderOrder = -1; // see-through at its edges: drawn before the fence mesh and the film, never over them
   scene.add(floor);
   box(20, 0.005, 0.08, mat.line, 6, 0.004, 5.9);
   box(20, 0.005, 0.08, mat.line, 6, 0.004, 2.9);
@@ -176,53 +231,107 @@ export function buildLine(
     parent.add(o);
     return o;
   }
-  /** A pallet of 3 x 3 layers: `layers` full ones, then `extra` cases of the next. Returns its top layer's cases. */
+  /** A pallet of 3 x 3 layers: `layers` full ones, then `extra` cases of the next. Returns its cases, layer by layer. */
   function loadedPallet(x: number, y: number, z: number, layers: number, extra = 0, wrapped = false) {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     scene.add(g);
     box(PALLET.l, PALLET.h, PALLET.w, mat.pallet, 0, PALLET.h / 2, 0, g);
-    const top: Obj[] = [];
+    const rows: Obj[][] = [];
     let n = 0;
     for (let k = 0; k < layers + (extra ? 1 : 0); k++)
       for (let i = 0; i < 3; i++)
         for (let j = 0; j < 3; j++) {
           if (k === layers && n++ >= extra) continue;
           const c = aCase(-0.4 + i * 0.4, PALLET.h + k * CASE.h, -0.33 + j * 0.33, g);
-          if (k === layers) top.push(c);
+          (rows[k] ??= []).push(c);
         }
     const film = wrapped ? box(1.24, (layers + (extra ? 1 : 0)) * CASE.h + 0.02, 1.04, mat.film, 0, 0, 0, g) : null;
     if (film) film.position.y = PALLET.h + ((layers + (extra ? 1 : 0)) * CASE.h) / 2 + 0.01;
-    return { g, top, film };
+    return { g, rows, film };
   }
 
   // ---- the robot cell ----
   conveyor(-0.3, 0.3, -8, -1.3, 0.8, "z"); // case infeed
   const infeed: Obj[] = [];
-  for (let z = -1.6; z > -7.6; z -= 0.9) infeed.push(aCase(0, 0.8, z, scene, true));
+  for (let i = 0; i < INFEED.n; i++) infeed.push(aCase(0, 0.8, INFEED.pickZ - i * INFEED.pitch, scene, true));
   for (const s of ST) conveyor(s.x - 0.65, s.x + 0.65, 0.3, 3.4, H, "z");
   conveyor(-2.7, 15, 3.9, 5.0, H, "x"); // pallet conveyor to the side check and the wrapper
 
-  // The pallet the walk-through follows: four layers down, the fifth placed case by case, then out to the wrapper.
-  const followed = loadedPallet(ST[0].x, H, ST[0].z, 4, 9, true);
+  // The pallet the walk-through follows: built from empty, layer by layer and case by case, then out to the wrapper.
+  const followed = loadedPallet(ST[0].x, H, ST[0].z, 5, 0, true);
   loadedPallet(ST[1].x, H, ST[1].z, 0); // station B: an empty pallet waiting
   loadedPallet(14.2, H, LINE_Z, 5, 0, true); // wrapped, leaving
 
-  // a 4-axis palletizer
-  cyl(0.55, 0.25, mat.robotDark, 0, 0.125, 0);
+  // A 4-axis palletizing robot that bends as it works: a yellow arm on a dark pedestal, black servo motors, a shoulder
+  // and an elbow that pivot, parallel links (dark) that keep the wrist level whatever the arm does, a counterweight
+  // behind the elbow, and a wrist that turns the case square to its place. Groups, posed by armTo:
+  // turret (turns) > upper arm (pivots at the shoulder), forearm (at the elbow), the two links, the wrist (level).
+  box(1.1, 0.25, 1.1, mat.pedestal, 0, 0.125, 0);
   const turret = new THREE.Group();
   turret.position.y = 0.25;
   turret.rotation.y = FACING.pick;
   scene.add(turret);
-  cyl(0.45, 0.7, mat.robot, 0, 0.35, 0, turret);
-  box(0.5, 0.35, 0.7, mat.robot, 0, 0.85, 0, turret);
-  beam([0, 1.0, 0], [0, 2.55, -0.35], 0.3, mat.robot, turret);
-  beam([0, 2.55, -0.35], [0, 2.6, -0.9], 0.34, mat.robot, turret);
-  beam([0, 2.55, -0.35], [0, 2.75, 2.15], 0.26, mat.robot, turret);
-  box(0.36, 0.36, 0.5, mat.robot, 0, 2.55, -1.05, turret);
-  cyl(0.12, 0.5, mat.robotDark, 0, 2.5, 2.15, turret);
-  box(0.5, 0.08, 0.4, mat.robotDark, 0, 2.21, 2.15, turret);
-  aCase(0, 2.17 - CASE.h, 2.15, turret);
+  const Y = mat.robot, K = mat.motor, D = mat.robotDark;
+  const ARM = { shoulder: 1.1, upper: 1.55, fore: 2.45, tool: 0.41 }; // on the turret; tool: wrist to a held case's top
+  cyl(0.46, 0.18, D, 0, 0.09, 0, turret); // the turntable's bearing
+  cyl(0.4, 0.42, Y, 0, 0.39, 0, turret);
+  box(0.62, 0.36, 0.62, Y, 0, 0.78, -0.04, turret); // shoulder housing
+  for (const x of [-0.27, 0.27]) box(0.08, 0.5, 0.46, Y, x, 1.1, 0, turret);
+  cyl(0.15, 0.2, K, 0.42, ARM.shoulder, 0, turret, "x"); // shoulder motor
+  cyl(0.1, 0.05, D, 0.545, ARM.shoulder, 0, turret, "x");
+  cyl(0.15, 0.2, K, -0.42, 1.0, -0.18, turret, "x"); // elbow motor
+  cyl(0.1, 0.05, D, -0.545, 1.0, -0.18, turret, "x");
+  cyl(0.13, 0.62, D, 0, ARM.shoulder, 0, turret, "x"); // shoulder axle
+  const group = (x = 0, y = 0, z = 0) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    turret.add(g);
+    return g;
+  };
+  // the upper arm, along its +y from the shoulder, with its cable
+  const upper = group(0, ARM.shoulder, 0);
+  beam([0, 0, 0], [0, ARM.upper, 0], 0.3, Y, upper);
+  cyl(0.03, 1.3, K, 0.2, 0.75, -0.08, upper);
+  // the forearm, along its +z from the elbow: thick near it, slimmer to the wrist; the counterweight behind
+  const fore = group();
+  cyl(0.17, 0.42, D, 0, 0, 0, fore, "x");
+  beam([0, 0, -0.55], [0, 0, 1.0], 0.3, Y, fore);
+  beam([0, 0, 1.0], [0, 0, ARM.fore], 0.22, Y, fore);
+  box(0.46, 0.44, 0.5, Y, 0, 0, -0.8, fore);
+  cyl(0.13, 0.16, K, 0, 0, -1.13, fore, "z");
+  cyl(0.03, 2.0, K, 0.13, 0.17, 1.2, fore, "z");
+  // the parallel links: one beside the upper arm, one above the forearm
+  const LINK1 = { y: 0.05, z: -0.34 }, LINK2 = 0.22;
+  const link1 = group(0, ARM.shoulder + LINK1.y, LINK1.z);
+  beam([0, 0, 0], [0, ARM.upper, 0], 0.07, D, link1);
+  const link2 = group();
+  beam([0, 0, -0.1], [0, 0, ARM.fore - 0.12], 0.06, D, link2);
+  // the wrist, kept level, with its motor, the tool flange and the clamp gripper; a held case hangs in the clamps
+  const wrist = group();
+  box(0.24, 0.34, 0.26, Y, 0, -0.12, 0, wrist);
+  cyl(0.1, 0.16, K, 0, 0.13, 0, wrist);
+  cyl(0.11, 0.06, D, 0, -0.32, 0, wrist);
+  box(0.56, 0.06, 0.44, mat.steel, 0, -0.38, 0, wrist);
+  for (const x of [-0.25, 0.25]) box(0.035, 0.36, 0.42, mat.chrome, x, -0.58, 0, wrist);
+  const held = aCase(0, -ARM.tool - CASE.h, 0, wrist);
+  /** Two-link reach in the arm's plane (out along the turret's +z, up its +y), elbow up. */
+  function armTo(r: number, top: number, turn: number) {
+    const wy = top - turret.position.y + ARM.tool;
+    const dy = wy - ARM.shoulder;
+    const { upper: a, fore: b } = ARM;
+    const d = Math.min(a + b - 0.01, Math.max(Math.abs(a - b) + 0.01, Math.hypot(r, dy)));
+    const t1 = Math.atan2(dy, r) + Math.acos((a * a + d * d - b * b) / (2 * a * d));
+    const ez = a * Math.cos(t1), ey = ARM.shoulder + a * Math.sin(t1);
+    const t2 = Math.atan2(wy - ey, r - ez);
+    upper.rotation.x = link1.rotation.x = Math.PI / 2 - t1;
+    fore.position.set(0, ey, ez);
+    fore.rotation.x = link2.rotation.x = -t2;
+    link2.position.set(0, ey + LINK2, ez);
+    wrist.position.set(0, ey + b * Math.sin(t2), ez + b * Math.cos(t2));
+    wrist.rotation.y = turn - turret.rotation.y;
+  }
+  armTo(-INFEED.pickZ, 2.45, Math.PI / 2);
 
   // safety fence, open at the infeed, the two pallet exits and an access gate
   const F = { x0: -4.0, x1: 4.0, z0: -2.4, z1: 3.0, h: 2.2 };
@@ -230,10 +339,12 @@ export function buildLine(
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const at = (t: number): [number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     const step = 1.4 / len;
+    // no post inside an opening, where it would stand in the way of a pallet or the infeed
+    const open = (t: number) => gaps.some(([g0, g1]) => t > g0 && t < g1);
     for (let t = 0; t < 1 - 1e-6; ) {
       const t1 = Math.min(1, t + step);
       const [x, z] = at(t);
-      box(0.06, F.h, 0.06, mat.fence, x, F.h / 2, z);
+      if (!open(t)) box(0.06, F.h, 0.06, mat.fence, x, F.h / 2, z);
       if (!gaps.some(([g0, g1]) => t < g1 && t1 > g0)) {
         const [x1, z1] = at(t1);
         const p = new THREE.Mesh(keepG(new THREE.PlaneGeometry(Math.hypot(x1 - x, z1 - z), F.h - 0.25)), mat.mesh);
@@ -274,20 +385,21 @@ export function buildLine(
   }
 
   // ---- ours: the side check, a rotating boom at a stop before the wrapper ----
-  const { pivotY, r: R } = SC;
-  beam([SC.x, 0, SC.z - 2.55], [SC.x, pivotY + 0.35, SC.z - 2.55], 0.18, mat.ours);
-  beam([SC.x, pivotY + 0.35, SC.z - 2.55], [SC.x, pivotY + 0.35, SC.z], 0.18, mat.ours);
+  const { pivotY, r: R, drop } = SC;
+  const post = R + 0.6; // the support post, clear of the boom's arm as it turns
+  beam([SC.x, 0, SC.z - post], [SC.x, pivotY + 0.35, SC.z - post], 0.18, mat.ours);
+  beam([SC.x, pivotY + 0.35, SC.z - post], [SC.x, pivotY + 0.35, SC.z], 0.18, mat.ours);
   box(0.32, 0.3, 0.32, mat.ours, SC.x, pivotY + 0.2, SC.z); // stepper and gearbox
   const boom = new THREE.Group();
   boom.position.set(SC.x, pivotY, SC.z);
   boom.rotation.y = BOOM_HOME;
   scene.add(boom);
   beam([0, 0, 0], [R, 0, 0], 0.09, mat.ours, boom);
-  beam([R, 0, 0], [R, -2.35, 0], 0.09, mat.ours, boom);
-  box(0.2, 0.16, 0.16, mat.ours, R - 0.12, -2.0, 0, boom);
-  box(0.06, 0.4, 0.3, mat.light, R - 0.05, -1.55, 0, boom);
+  beam([R, 0, 0], [R, -drop - 0.3, 0], 0.09, mat.ours, boom);
+  box(0.2, 0.16, 0.16, mat.ours, R - 0.12, -drop, 0, boom);
+  box(0.06, 0.4, 0.3, mat.light, R - 0.05, -drop + 0.45, 0, boom);
   {
-    const apex = new THREE.Vector3(R - 0.24, -2.0, 0);
+    const apex = new THREE.Vector3(R - 0.24, -drop, 0);
     const fx = PALLET.w / 2, top = H + PALLET.h + 5 * CASE.h + 0.1 - pivotY, bot = H - pivotY;
     const c = [[fx, top, -0.7], [fx, top, 0.7], [fx, bot, 0.7], [fx, bot, -0.7]].map((p) => new THREE.Vector3(p[0], p[1], p[2]));
     viewLines([...c.flatMap((p) => [apex, p]), ...c.flatMap((p, i) => [p, c[(i + 1) % 4]])], blue, boom);
@@ -336,5 +448,5 @@ export function buildLine(
     ["conveyor", tag("Pallet conveyor", 3.0, 1.0, LINE_Z)],
   ]);
 
-  return { geometries, materials, labels, turret, boom, wrapArm, infeed, mover: followed.g, topLayer: followed.top, film: followed.film!, flash: mat.flash };
+  return { geometries, materials, labels, turret, boom, wrapArm, infeed, mover: followed.g, layers: followed.rows, film: followed.film!, held, armTo, flash: mat.flash };
 }

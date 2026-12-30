@@ -4,6 +4,9 @@
    whatever the device's own setting. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* A phone held sideways: wide but short. `short:` styles lay the line walk-through out for it. */
+@custom-variant short (@media (orientation: landscape) and (max-height: 500px));
+
 :root {
   color-scheme: dark;
   --background: #0b0b0d;
@@ -110,6 +113,21 @@ body {
   height: 1px;
   background: linear-gradient(90deg, transparent, var(--accent) 50%, transparent);
   opacity: 0.55;
+}
+
+/* While the line walk-through fills the screen, the top bar fades away so the whole view shows; it comes back when the
+   reader scrolls up, or tabs to it. */
+.topbar {
+  transition: opacity 300ms ease;
+}
+html[data-walkthrough-full] .topbar:not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .topbar {
+    transition: none;
+  }
 }
 
 /* A top bar link: small uppercase monospace; the page you're on has the accent bar under it. */
