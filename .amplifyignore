@@ -3,3 +3,8 @@
 # in public/models/ before each local build, and the deploy uploads it from there.
 !/public/models/
 !/public/models/*.onnx
+# The speech model stays out: the build fetches it (scripts/copy-model-assets.mjs).
+/public/models/whisper-tiny.en/
+# The first damage model, kept on disk but replaced by v4 and no longer loaded: not uploaded.
+/public/models/damage-mobilenet-v3-large.onnx
+/public/models/damage-mobilenet-v3-large.json

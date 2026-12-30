@@ -103,6 +103,25 @@ describe("withoutLabels", () => {
     expect(labelExtent(gray, INPUT_SIZE, [200, 200, 240, 240], [100, 100, 400, 400], 140)).toEqual([200, 200, 240, 240]);
   });
 
+  it("leaves the label out of the case's damage score", () => {
+    const { result, code } = scene();
+    // The damage model saw the case framed whole (box 140-460 x 220-420 into 224 square), and lit up on the
+    // label's checker, as it can on print it takes for a tear.
+    const crop = { x: 140, y: 220, w: 320, h: 200 };
+    const fit = { scale: 224 / 320, padX: 0, padY: 42 };
+    const centre = (k: number) => ({ x: ((k % 7) + 0.5) * 32 / fit.scale + crop.x, y: ((Math.floor(k / 7) + 0.5) * 32 - fit.padY) / fit.scale + crop.y });
+    const onLabel = (k: number) => { const p = centre(k); return p.x >= 170 && p.x <= 250 && p.y >= 260 && p.y <= 360; };
+    const cam = Float32Array.from({ length: 49 }, (_, k) => (onLabel(k) ? 30 : -1));
+    expect(cam.filter((v) => v > 0).length).toBeGreaterThan(0);
+    const score = 1 / (1 + Math.exp(-cam.reduce((a, b) => a + b, 0) / 49));
+    const damage = { score, lowest: score, cam, camSize: 7, crop, fit };
+    const withDamage = { ...result, cartons: [{ ...result.cartons[0], damage }] };
+    const after = withoutLabels(withDamage, [code]).cartons[0].damage!;
+    expect(score).toBeGreaterThan(0.5); // would be called damaged
+    expect(after.score).toBeCloseTo(1 / (1 + Math.exp(1)), 5); // the cardboard alone: intact
+    expect(Math.max(...after.cam)).toBeCloseTo(-1);
+  });
+
   it("leaves cases without a label, and photos without labels, as they were", () => {
     const { result, label } = scene();
     expect(withoutLabels(result, [])).toBe(result);

@@ -64,7 +64,9 @@ function Voice() {
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
           A mic button in the corner of every page: tap it and ask about your pallets and checks, such as &ldquo;How did the line run last
           night?&rdquo;. Claude answers from your own saved checks only, and can&apos;t change anything. Your words are turned into text by
-          this browser&apos;s speech recognition, which may send the audio to Google or Apple; typing works too. On this device only.
+          this browser&apos;s speech recognition, which may send the audio to Google, Microsoft or Apple. Browsers without one (Opera, Brave,
+          Firefox) use a small speech model on this device instead, downloaded once (about 44 MB), and the audio stays here. Typing works too.
+          On this device only.
         </p>
       </div>
       <label className="flex items-center gap-2 text-sm">

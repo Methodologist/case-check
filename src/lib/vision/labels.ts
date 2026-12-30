@@ -5,11 +5,13 @@
  * read, and the shapes OpenCV's finder saw), each case carrying one is measured again on the model's grey
  * input with the label left out. A code is only part of its label (the paper round it carries text and a
  * margin, and its edges are as sharp), so what is left out is grown from the code out to the paper's edge.
+ * The same labels are left out of the case's damage score (damageWithout): a label's print is no tear.
  * Cases without a label keep what the model's worker measured.
  */
 import { quadBox, type Quad } from "@/lib/checks/codes";
 import type { CartonResult } from "./carton-model";
-import { INPUT_SIZE } from "./carton-seg";
+import { INPUT_SIZE, type Box } from "./carton-seg";
+import { damageWithout } from "./damage";
 import { edgeAngle, type MaskPixels } from "./edge-angle";
 import { facesToPhoto, frontMask, splitFaces } from "./faces";
 
@@ -69,7 +71,7 @@ export function labelExtent(gray: Float32Array, width: number, code: Rect, box: 
 
 /**
  * The result with each labelled case's edge angle, faces and front-face angle measured without its labels
- * (quads as shares of the photo). Unchanged when there are no labels or no grey input (live frames).
+ * (quads as shares of the photo), and its damage score taken without them. Unchanged when there are no labels or no grey input (live frames).
  */
 export function withoutLabels(result: CartonResult, labels: readonly Quad[]): CartonResult {
   if (!labels.length || !result.gray || !result.width || !result.height) return result;
@@ -99,12 +101,15 @@ export function withoutLabels(result: CartonResult, labels: readonly Quad[]): Ca
     for (let y = Math.ceil(box[1]); y < box[3]; y += 2) for (let x = Math.ceil(box[0]); x < box[2]; x += 2) sample.push(gray[y * INPUT_SIZE + x]);
     const card = quantile(sample, 0.5);
     const labelled = codes.map((r) => labelExtent(gray!, INPUT_SIZE, r, box, card)).map(([a, b, cc, d]): Rect => [a - 3, b - 3, cc + 3, d + 3]);
+    // The labels in photo pixels, for the damage score.
+    const inPhoto = labelled.map(([a, b, cc, d]): Box => [(a - padX) / scale, (b - padY) / scale, (cc - padX) / scale, (d - padY) / scale]);
+    const damage = c.damage && damageWithout(c.damage, c.box, inPhoto);
     const ignore = (x: number, y: number) => labelled.some(([a, b, cc, d]) => x >= a && x <= cc && y >= b && y <= d);
     const x0 = Math.max(0, Math.floor(box[0]));
     const y0 = Math.max(0, Math.floor(box[1]));
     const w = Math.min(INPUT_SIZE, Math.ceil(box[2])) - x0;
     const h = Math.min(INPUT_SIZE, Math.ceil(box[3])) - y0;
-    if (w < 2 || h < 2) return c;
+    if (w < 2 || h < 2) return { ...c, damage };
     // The case's mask at the input's resolution (from its grid), and the same with its labels cut out.
     const on = new Uint8Array(w * h);
     const open = new Uint8Array(w * h);
@@ -122,6 +127,7 @@ export function withoutLabels(result: CartonResult, labels: readonly Quad[]): Ca
     const faces = splitFaces(gray, INPUT_SIZE, INPUT_SIZE, px, ignore);
     return {
       ...c,
+      damage,
       edge: edgeAngle(gray, INPUT_SIZE, INPUT_SIZE, cut),
       faces: faces && facesToPhoto(faces, result.letterbox),
       frontEdge: faces ? edgeAngle(gray, INPUT_SIZE, INPUT_SIZE, frontMask(cut, faces)) : null,

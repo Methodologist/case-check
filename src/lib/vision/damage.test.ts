@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bigEnough, DAMAGE_INPUT, damageAt, damageCrop, damageSpot, fitCrop, heatAt, mirrorCam, mirrorPlanes, sigmoid, STEADY_VIEWS, steadyCrops, type CartonDamage } from "./damage";
+import { bigEnough, DAMAGE_INPUT, damageAt, damageCrop, damageSpot, damageWithout, fitCrop, heatAt, mirrorCam, mirrorPlanes, sigmoid, STEADY_VIEWS, steadyCrops, type CartonDamage } from "./damage";
 
 describe("damageCrop", () => {
   it("adds a 3% margin round the box", () => {
@@ -121,5 +121,49 @@ describe("damageSpot", () => {
 
   it("has nothing to point at on a flat heatmap", () => {
     expect(damageSpot(heat([]), box)).toBeNull();
+  });
+});
+
+describe("damageWithout", () => {
+  // The crop fills the model's input exactly, so each of the 7 x 7 cells is 32 photo pixels square.
+  const mean = (a: Float32Array) => a.reduce((s, v) => s + v, 0) / a.length;
+  const verdict = (cam: number[]): CartonDamage => {
+    const c = Float32Array.from(cam);
+    const score = sigmoid(mean(c));
+    return { score, lowest: score * 0.9, cam: c, camSize: 7, crop: { x: 0, y: 0, w: 224, h: 224 }, fit: { scale: 1, padX: 0, padY: 0 } };
+  };
+  const box: [number, number, number, number] = [0, 0, 224, 224];
+  // Intact cardboard everywhere but one cell in the middle, where a label is.
+  const cam = Array.from({ length: 49 }, (_, k) => (k === 24 ? 12 : -2));
+  const label: [number, number, number, number] = [100, 100, 124, 124];
+
+  it("leaves a label's cells out of the score", () => {
+    const d = verdict(cam);
+    const out = damageWithout(d, box, [label]);
+    expect(out.cam[24]).toBeCloseTo(-2);
+    expect(out.score).toBeCloseTo(sigmoid(-2), 5);
+    expect(out.score).toBeLessThan(d.score);
+    expect(out.lowest).toBeLessThan(d.lowest);
+    expect(out.lowest).toBeLessThanOrEqual(out.score);
+    expect(d.cam[24]).toBe(12); // the case's own verdict is untouched
+  });
+
+  it("never makes a case look more damaged", () => {
+    const calm = Array.from({ length: 49 }, (_, k) => (k === 24 ? -6 : 1));
+    const d = verdict(calm);
+    expect(damageWithout(d, box, [label])).toBe(d);
+  });
+
+  it("changes nothing without a label on the case, or with labels over most of it", () => {
+    const d = verdict(cam);
+    expect(damageWithout(d, box, [])).toBe(d);
+    expect(damageWithout(d, box, [[0, 0, 10, 10]])).toBe(d); // no cell's centre on it
+    expect(damageWithout(d, box, [[0, 0, 224, 150]])).toBe(d); // most of the case
+  });
+
+  it("counts only cells on the case", () => {
+    // A label beside the case, over the margin round it: not the case's label, so not left out.
+    const d = verdict(cam);
+    expect(damageWithout(d, [0, 0, 90, 224], [label])).toBe(d);
   });
 });

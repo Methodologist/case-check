@@ -38,6 +38,8 @@ export const sameStep = (old: StepOf, now: StepOf): boolean =>
 export const isJpeg = (b: Uint8Array): boolean => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
 /** Long side the phone shrinks the saved photo to. */
 export const SAVED_PHOTO_SIDE = 1600;
+/** JPEG quality of the saved photo, which is also the copy the camera page checks. */
+export const SAVED_PHOTO_QUALITY = 0.9;
 
 const area = z.object({
   x: z.number().min(0).max(1),

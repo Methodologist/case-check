@@ -196,3 +196,47 @@ export function damageSpot(d: CartonDamage, box: Box, size = DAMAGE_INPUT): Box 
   const a = toPhoto(Math.min(...is), Math.min(...js)), b = toPhoto(Math.max(...is) + 1, Math.max(...js) + 1);
   return [Math.max(box[0], a.x), Math.max(box[1], a.y), Math.min(box[2], b.x), Math.min(box[3], b.y)];
 }
+
+/** Shortest list of a case's own heatmap cells (centre on the case, not on a label) that still stands for it. */
+const MIN_OWN_SHARE = 0.5;
+
+/**
+ * The case's damage verdict with its labels (boxes in photo pixels) left out. The model's score is the
+ * average of its heatmap (train_damage.py), so a label's straight, sharp, high-contrast print, which the model
+ * can take for a tear, counts there cell by cell. Each cell whose centre is on a label counts for no more than
+ * the case's own cells do on average: a label can't make a case look damaged, though it never hides damage
+ * found round it either. The score moves by the heatmap's change (on the logit scale, where the model averages);
+ * the steadier `lowest` moves the same. Unchanged when no cell is on a label, or when labels cover so much of the
+ * case that too little of it is left to go on.
+ */
+export function damageWithout(d: CartonDamage, box: Box, labels: readonly Box[], size = DAMAGE_INPUT): CartonDamage {
+  if (!labels.length) return d;
+  const n = d.camSize;
+  const cell = size / n;
+  const centre = (k: number): Pt => ({
+    x: (((k % n) + 0.5) * cell - d.fit.padX) / d.fit.scale + d.crop.x,
+    y: ((Math.floor(k / n) + 0.5) * cell - d.fit.padY) / d.fit.scale + d.crop.y,
+  });
+  const inside = (p: Pt, b: Box) => p.x >= b[0] && p.x <= b[2] && p.y >= b[1] && p.y <= b[3];
+  const own: number[] = [];
+  const onLabel: number[] = [];
+  for (let k = 0; k < n * n; k++) {
+    const p = centre(k);
+    if (!inside(p, box)) continue;
+    (labels.some((b) => inside(p, b)) ? onLabel : own).push(k);
+  }
+  if (!onLabel.length || own.length < MIN_OWN_SHARE * (own.length + onLabel.length)) return d;
+  const typical = own.reduce((s, k) => s + d.cam[k], 0) / own.length;
+  const cam = Float32Array.from(d.cam);
+  let change = 0;
+  for (const k of onLabel) {
+    if (cam[k] <= typical) continue;
+    change += typical - cam[k];
+    cam[k] = typical;
+  }
+  if (change === 0) return d;
+  const shift = change / (n * n);
+  const moved = (p: number) => sigmoid(logit(Math.min(1 - 1e-6, Math.max(1e-6, p))) + shift);
+  const score = moved(d.score);
+  return { ...d, score, lowest: Math.min(score, moved(d.lowest)), cam };
+}

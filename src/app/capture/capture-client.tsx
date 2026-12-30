@@ -33,7 +33,7 @@ import { PlcBadge, useLineProfiles } from "./plc-badge";
 import type { LinePallet } from "@/lib/records/types";
 import { canvasJpeg, layoutOf, overallVerdict, shrinkJpeg, toSavedInput } from "./save";
 import { useAimAssist } from "./use-aim-assist";
-import { SAVED_PHOTO_SIDE } from "@/lib/checks/saved";
+import { SAVED_PHOTO_QUALITY, SAVED_PHOTO_SIDE } from "@/lib/checks/saved";
 import { CheckBadge } from "@/components/verdict";
 import { CodeList } from "@/components/code-list";
 import { casesWithoutCode } from "@/lib/checks/codes";
@@ -63,7 +63,10 @@ interface Shot {
   check: CheckState;
   /** Layer number, for layer photos. */
   layer: number | null;
-  /** The photo file, kept so it can be saved. */
+  /**
+   * The photo as checked, kept so it can be saved: already the saved photo (upright, SAVED_PHOTO_SIDE, JPEG),
+   * so Re-check on the saved page scores the very image the camera page did.
+   */
   blob: Blob;
   save: SaveState;
   /** The pallet picked when the photo was taken, if any. */
@@ -265,7 +268,7 @@ export function CaptureClient() {
     setShots((s) => s.map((x) => (x.id === id ? { ...x, check } : x)));
   }
 
-  async function addShot(blob: Blob, width: number, height: number, auto = false) {
+  async function addShot(taken: Blob, takenWidth: number, takenHeight: number, auto = false) {
     const id = nextId.current++;
     const shotKind = kind;
     const shotMarkerMm = markerMm;
@@ -275,6 +278,10 @@ export function CaptureClient() {
     const shotStep = verify && verifyStep && shotPallet ? { run: verify.run, index: verify.at } : null;
     const shotSide = verifyStep?.kind === "pallet" ? verifyStep.face : null;
     const autoSave = !!session?.signedIn && ((auto && unattended) || shotStep !== null);
+    // The photo is checked as it will be saved, not at the camera's own size: scores near a limit move with the
+    // smallest change to the picture, so checking one copy and saving another let a Re-check disagree with the
+    // first check. If this browser can't redraw it, it is checked as taken (and shrunk when saved).
+    const { blob, width, height } = await shrinkJpeg(taken, SAVED_PHOTO_SIDE, SAVED_PHOTO_QUALITY).catch(() => ({ blob: taken, width: takenWidth, height: takenHeight }));
     const url = URL.createObjectURL(blob);
     urlsRef.current.push(url);
     // Unattended, drop the oldest photos (never one still saving) so the page doesn't grow forever.
@@ -327,7 +334,8 @@ export function CaptureClient() {
     canvas.width = v.videoWidth;
     canvas.height = v.videoHeight;
     canvas.getContext("2d")?.drawImage(v, 0, 0);
-    canvas.toBlob((b) => b && void addShot(b, canvas.width, canvas.height, auto), "image/jpeg", 0.9);
+    // Barely compressed: addShot encodes it once more, as it is saved.
+    canvas.toBlob((b) => b && void addShot(b, canvas.width, canvas.height, auto), "image/jpeg", 0.95);
   }
 
   // Auto-capture: once everything has stayed lined up for a moment, take the photo. A fixed
@@ -397,7 +405,9 @@ export function CaptureClient() {
     const setSave = (save: SaveState) => setShots((s) => s.map((x) => (x.id === shot.id ? { ...x, save } : x)));
     setSave({ status: "saving" });
     try {
-      const photo = await shrinkJpeg(shot.blob, SAVED_PHOTO_SIDE);
+      // Already shrunk when taken (addShot), so the bytes saved are the bytes checked.
+      const ready = shot.blob.type === "image/jpeg" && Math.max(shot.width, shot.height) <= SAVED_PHOTO_SIDE;
+      const photo = ready ? { blob: shot.blob, width: shot.width, height: shot.height } : await shrinkJpeg(shot.blob, SAVED_PHOTO_SIDE, SAVED_PHOTO_QUALITY);
       const overlay = overlaysRef.current.get(shot.id);
       const found = overlay ? await canvasJpeg(overlay) : null;
       const form = new FormData();

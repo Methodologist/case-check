@@ -22,7 +22,7 @@ function toJpeg(canvas: HTMLCanvasElement, quality = 0.85): Promise<Blob> {
 }
 
 /** The photo upright (EXIF orientation applied) with its long side at most `side` pixels. */
-export async function shrinkJpeg(blob: Blob, side: number): Promise<Shrunk> {
+export async function shrinkJpeg(blob: Blob, side: number, quality = 0.85): Promise<Shrunk> {
   const bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
   const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
@@ -30,7 +30,7 @@ export async function shrinkJpeg(blob: Blob, side: number): Promise<Shrunk> {
   canvas.height = Math.round(bitmap.height * scale);
   canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
-  return { blob: await toJpeg(canvas), width: canvas.width, height: canvas.height };
+  return { blob: await toJpeg(canvas, quality), width: canvas.width, height: canvas.height };
 }
 
 /** The drawn "What it found" canvas as a JPEG, or null if it was never drawn. */
