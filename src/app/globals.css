@@ -6,6 +6,8 @@
 
 /* A phone held sideways: wide but short. `short:` styles lay the line walk-through out for it. */
 @custom-variant short (@media (orientation: landscape) and (max-height: 500px));
+/* A computer's window or a tablet: `wide:` styles lay the walk-through's words and photos over the line, which fills it. */
+@custom-variant wide (@media (min-width: 768px) and (min-height: 501px));
 
 :root {
   color-scheme: dark;

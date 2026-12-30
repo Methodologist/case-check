@@ -23,7 +23,7 @@ export const metadata: Metadata = {
   title: { default: "Case check", template: "%s · Case check" },
   description: "Camera inspection for cases and pallets on automated palletizing and depalletizing lines (prototype).",
   appleWebApp: { capable: true, title: "Case check", statusBarStyle: "black-translucent" },
-  icons: { apple: "/icons/apple-touch-icon.png" },
+  icons: { icon: [{ url: "/icons/icon.svg", type: "image/svg+xml" }], apple: "/icons/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = {
@@ -82,7 +82,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <nav className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-1 px-4 py-2.5 text-sm">
             <Link href="/" className="mr-auto flex items-center gap-2 font-mono text-sm font-semibold uppercase tracking-[0.14em]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/icons/icon-192.png" alt="" width={24} height={24} className="size-6" />
+              <img src="/icons/icon.svg" alt="" width={24} height={24} className="size-6" />
               Case check
             </Link>
             {/* On phones and tablets the links get their own row, one line that swipes sideways, after the account button. */}

@@ -6,8 +6,8 @@
  * step is the exception: reaching it plays the layer through, the robot setting its nine cases one by one at a steady
  * pace and camera 2 then taking the photo, so one scroll builds one layer. Play scrolls the page through the steps
  * for the reader, at each step's pace with a pause at the end of each to finish reading, until the end or until they
- * scroll, swipe, tap or press a key themselves. The step's words sit in one panel that stays put (left on wide screens,
- * at the bottom on narrow ones) and fade from one step to the next; the steps themselves are only scroll distance, with
+ * scroll, swipe, tap or press a key themselves. The step's words sit in one panel that stays put (over the line at the
+ * middle left on a computer, above the line on a phone) and fade from one step to the next; the steps themselves are only scroll distance, with
  * their words kept in the page, unseen, for screen readers. The photos are drawn from the cameras' own places in
  * the scene, once, and fill a strip as the reader reaches them: the pallet's record, five layers and four sides. It never scrolls for the reader, and the view takes no touches, so a swipe always scrolls the page.
  * With reduced motion asked for, the camera cuts from step to step and nothing moves on its own. The last step zooms out
@@ -145,6 +145,10 @@ const PLAY_END = 0.4;
 const STILL_SECONDS = 8;
 
 const SIDES = ["front", "right side", "back", "left side"];
+
+/** The layouts, as globals.css's `wide:` and `short:` styles: a computer or tablet, and a phone held sideways. */
+const WIDE = "(min-width: 768px) and (min-height: 501px)";
+const SHORT = "(orientation: landscape) and (max-height: 500px)";
 
 /** Hides the site's top bar while the walk-through fills the screen: playing, or the reader in it and not scrolling up. */
 function hideTopbar(b: { playing: boolean; filling: boolean; up: boolean }) {
@@ -651,6 +655,7 @@ export function LineStory() {
         controls.update();
       };
 
+      const wideMq = window.matchMedia(WIDE), shortMq = window.matchMedia(SHORT);
       const clock = new THREE.Clock();
       renderer.setAnimationLoop(() => {
         if (!onScreen) return;
@@ -719,9 +724,8 @@ export function LineStory() {
           v.dataset.below = String(below);
           v.style.setProperty("--below", `${below}px`);
         }
-        // A phone held sideways (as the `short:` styles).
-        const short = h <= 500 && w > h;
-        // The pallet's photos, above the line: from its first layer on.
+        const wide = wideMq.matches, short = shortMq.matches;
+        // The pallet's photos: from its first layer on.
         const strip = stripBox.current;
         if (strip) strip.style.display = k >= L0 && !wasExploring ? "" : "none";
 
@@ -729,10 +733,11 @@ export function LineStory() {
         const box = insetBox.current;
         if (box) box.style.display = inset ? "" : "none";
         if (inset && box) {
-          const iw = Math.round(short ? Math.min(w * 0.3, h * 0.6) : Math.min(w * (w < 768 ? 0.5 : 0.34), 440)), ih = Math.round((iw * 3) / 4);
-          // On the line (below the words): narrow screens top right (room above for a caption on two lines), clear of
-          // Play; wide ones, and phones held sideways, bottom right. The box is placed in the view, the line drawn in its canvas.
-          const left = w - iw - 16, top = w < 768 && !short ? 44 : h - ih - 16;
+          const iw = Math.round(wide ? Math.min(w * 0.26, 360) : short ? Math.min(w * 0.26, h * 0.52) : w * 0.44), ih = Math.round((iw * 3) / 4);
+          // On a computer, bottom right, under the photos at the top right; on an upright phone, at the top right of the
+          // line below the words (room above for a caption on two lines), clear of Play; held sideways, bottom right.
+          // The box is placed in the view, the line drawn in its canvas.
+          const left = w - iw - 16, top = wide || short ? h - ih - 16 : 44;
           Object.assign(box.style, { left: `${left}px`, top: `${top + el.offsetTop}px`, width: `${iw}px`, height: `${ih}px` });
           let eye = cam2;
           if (inset === "cam3") {
@@ -793,18 +798,20 @@ export function LineStory() {
     <div ref={section} className="relative">
       {/* The view: stays on screen while the steps scroll over it, and takes no touches. */}
       <div ref={stage} className="pointer-events-none sticky top-0 -mb-[100dvh] flex h-dvh w-full flex-col">
-        {/* Above the line, never over it: the step's words, fading from step to step (the words for screen readers are in
-            the steps), and from the first layer on the pallet's photos, top right, the words flowing round them. */}
+        {/* The step's words, fading from step to step (the words for screen readers are in the steps), and from the first
+            layer on the pallet's photos. On a phone, above the line, never over it, the words flowing round the photos at
+            the top right; on a computer, over the line, which fills the window: the words at the middle left, the photos
+            at the top right. */}
         {!exploring && (
           <div
-            className={`relative z-10 flow-root shrink-0 border-b bg-zinc-950 px-4 pb-3 md:px-8 ${step.ours ? "border-[#3a7bc8]" : "border-zinc-800"}`}
+            className={`relative z-10 flow-root shrink-0 border-b bg-zinc-950 px-4 pb-3 md:px-8 wide:absolute wide:inset-0 wide:border-b-0 wide:bg-transparent ${step.ours ? "border-[#3a7bc8]" : "border-zinc-800"}`}
             style={{ paddingTop: "calc(var(--below, 0px) + 12px)" }}
           >
             <div
               ref={stripBox}
               aria-hidden
               // on the last step of an upright phone, room beside the title for "Explore in 3D" instead (every photo has been seen)
-              className={`float-right mb-1 ml-3 border border-zinc-800 bg-zinc-900/60 p-1.5 md:p-2 short:p-1.5 ${step.explore ? "[@media(orientation:portrait)_and_(max-width:767px)]:hidden" : ""}`}
+              className={`float-right mb-1 ml-3 border border-zinc-800 bg-zinc-900/60 p-1.5 md:p-2 short:p-1.5 wide:absolute wide:top-[calc(var(--below,0px)+16px)] wide:right-4 wide:m-0 wide:bg-zinc-950/85 wide:backdrop-blur ${step.explore ? "[@media(orientation:portrait)_and_(max-width:767px)]:hidden" : ""}`}
               style={{ display: "none" }}
             >
               <p className="mb-1 font-mono text-[9px] tracking-wider text-zinc-500 uppercase md:text-[10px] short:text-[9px]">
@@ -830,6 +837,9 @@ export function LineStory() {
                 </div>
               ))}
             </div>
+            <div
+              className={`wide:absolute wide:top-1/2 wide:left-8 wide:w-[26rem] wide:max-w-[38vw] wide:-translate-y-1/2 wide:border wide:bg-zinc-950/85 wide:p-5 wide:backdrop-blur ${step.ours ? "border-[#3a7bc8]" : "border-zinc-700"}`}
+            >
             <div ref={panel} className="transition-opacity duration-[250ms] motion-reduce:transition-none md:max-w-3xl">
               <p aria-hidden className="mb-0.5 font-mono text-[10px] tracking-wider text-zinc-500 uppercase md:mb-1 md:text-xs short:mb-0.5 short:text-[10px]">
                 {panelStep === 0 ? "Concept, not built" : step.explore ? "Explore" : `${panelStep} of ${LAST - 1}`}
@@ -858,6 +868,7 @@ export function LineStory() {
                   {playing ? "Playing. Scroll, or press Pause, to take over." : "Scroll ↓, or press Play."}
                 </p>
               )}
+            </div>
             </div>
           </div>
         )}
